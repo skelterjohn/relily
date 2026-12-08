@@ -66,6 +66,7 @@ export default function App() {
     const wasBuilding = buildingRef.current
     const nowBuilding = new Set(data.filter((f) => f.building).map((f) => f.path))
     for (const f of data) {
+      if (f.format === 'pdf') continue // the <iframe> fetches its own content, keyed off f.rev - see ScorePanel
       if (wasBuilding.has(f.path) && !nowBuilding.has(f.path) && !f.error) {
         loadPages(f.path, f.pages)
       }
@@ -89,6 +90,7 @@ export default function App() {
   // ever being observed mid-build.
   useEffect(() => {
     for (const f of files) {
+      if (f.format === 'pdf') continue
       if (f.error || f.building || requestedRef.current.has(f.path)) continue
       requestedRef.current.add(f.path)
       loadPages(f.path, f.pages)
@@ -207,10 +209,13 @@ export default function App() {
       {files.map((f) => (
         <ScorePanel
           key={f.path}
+          path={f.path}
           active={f.path === current}
           error={f.error}
           pages={pagesByPath[f.path]}
           building={buildingPaths.has(f.path)}
+          format={f.format}
+          rev={f.rev}
         />
       ))}
       {modalPath !== null && (
@@ -328,12 +333,12 @@ function WarningIcon() {
 // mounted/unmounted, so each file keeps its own scroll position (a shared
 // element would reset to whatever scrollTop the previous tab left behind)
 // and its SVG only needs fetching once.
-function ScorePanel({ active, error, pages, building }) {
+function ScorePanel({ path, active, error, pages, building, format, rev }) {
   const ref = useRef(null)
 
   useEffect(() => {
     const el = ref.current
-    if (!el) return
+    if (!el || format === 'pdf') return // no textedit:// links to bind - the PDF is an opaque <iframe>
     const bound = []
     for (const a of el.querySelectorAll('a')) {
       const href = a.getAttribute('xlink:href') || a.getAttribute('href')
@@ -350,13 +355,34 @@ function ScorePanel({ active, error, pages, building }) {
     return () => {
       for (const [a, handler] of bound) a.removeEventListener('click', handler)
     }
-  }, [pages])
+  }, [pages, format])
 
   if (error) {
     return (
       <pre className="buildError" style={{ display: active ? 'block' : 'none' }}>
         {error}
       </pre>
+    )
+  }
+
+  if (format === 'pdf') {
+    return (
+      <div
+        className={'viewer pdfViewer' + (building ? ' building' : '')}
+        style={{ display: active ? 'block' : 'none' }}
+      >
+        {/* rev starts at 0 before any build has finished - nothing to show
+            yet, same as an empty pages array below. The src is keyed on rev
+            (not just path) so the iframe only reloads once a build actually
+            finishes, not on every 1s /api/files poll in between. */}
+        {rev > 0 && (
+          <iframe
+            className="pdfFrame"
+            src={'/api/pdf?path=' + encodeURIComponent(path) + '&rev=' + rev}
+            title={path}
+          />
+        )}
+      </div>
     )
   }
 
@@ -419,6 +445,49 @@ function OpenFileModal({ initialPath, onClose, onOpen }) {
           <button type="submit">Open</button>
         </div>
       </form>
+    </div>
+  )
+}
+
+// A two-way toggle for the output format builds use, next to (but
+// independent of) the LilyPond version picker in the same hamburger menu.
+// Global, not per-file - like the version choice, switching it rebuilds
+// every open file in the background; each tab's panel picks up the new
+// format once its own rebuild finishes (see ScorePanel), via the format
+// field /api/files already reports per file.
+function FormatToggle() {
+  const [format, setFormat] = useState('svg')
+
+  useEffect(() => {
+    fetch('/api/format')
+      .then((res) => res.json())
+      .then((data) => setFormat(data.format || 'svg'))
+  }, [])
+
+  async function choose(next) {
+    if (next === format) return
+    setFormat(next)
+    await fetch('/api/format', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ format: next }),
+    })
+  }
+
+  return (
+    <div className="formatToggle">
+      <div
+        className={'formatOption' + (format === 'svg' ? ' active' : '')}
+        onClick={() => choose('svg')}
+      >
+        SVG
+      </div>
+      <div
+        className={'formatOption' + (format === 'pdf' ? ' active' : '')}
+        onClick={() => choose('pdf')}
+      >
+        PDF
+      </div>
     </div>
   )
 }
@@ -500,6 +569,7 @@ function VersionMenu({ onClose }) {
 
   return (
     <div className="dropdown">
+      <FormatToggle />
       {/* A select-style chooser, but not a native <select>: a native one's
           OS-rendered option popup can emit a mousedown that the
           outside-click-closes listener (see App's menuRef effect) treats as

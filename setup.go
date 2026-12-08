@@ -58,7 +58,7 @@ func setupApp() http.Handler {
 	}
 	log.Printf("using lilypond: %s", lily)
 
-	scores := newScoreSet(lily, abs)
+	scores := newScoreSet(lily, vc.formatValue(), abs)
 	srv := newServer(scores, vc)
 
 	w, err := newWatcher(scores)

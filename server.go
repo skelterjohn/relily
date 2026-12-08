@@ -51,9 +51,11 @@ func (s *server) Mux() http.Handler {
 	mux.Handle("/", http.FileServerFS(dist))
 	mux.HandleFunc("/api/files", s.handleFiles)
 	mux.HandleFunc("/api/svg", s.handleSVG)
+	mux.HandleFunc("/api/pdf", s.handlePDF)
 	mux.HandleFunc("/api/log", s.handleLog)
 	mux.HandleFunc("/api/open", s.handleOpen)
 	mux.HandleFunc("/api/close", s.handleClose)
+	mux.HandleFunc("/api/format", s.handleFormat)
 	mux.HandleFunc("/api/lilypond", s.handleLilypondList)
 	mux.HandleFunc("/api/lilypond/active", s.handleLilypondActive)
 	mux.HandleFunc("/api/lilypond/add", s.handleLilypondAdd)
@@ -66,6 +68,8 @@ type fileInfo struct {
 	Pages    int    `json:"pages"`
 	Error    string `json:"error,omitempty"`
 	Building bool   `json:"building"`
+	Format   string `json:"format"` // "svg" or "pdf" - whichever this file was last (or is currently being) built with
+	Rev      int    `json:"rev"`    // bumped every build attempt, so the frontend can tell "a rebuild just finished" from "nothing changed" without diffing content
 }
 
 func (s *server) handleFiles(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +86,8 @@ func (s *server) handleFiles(w http.ResponseWriter, r *http.Request) {
 			Pages:    len(sc.pages),
 			Error:    sc.lastErr,
 			Building: sc.building,
+			Format:   sc.format,
+			Rev:      sc.rev,
 		})
 		sc.mu.Unlock()
 	}
@@ -114,6 +120,35 @@ func (s *server) handleSVG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Write(b)
+}
+
+// handlePDF serves the whole generated PDF for path as one blob - unlike
+// SVG there's no per-page split to care about (see the comment in
+// scoreSet.build): a multi-\score file still lands in a single PDF. The
+// frontend points an <iframe> straight at this URL rather than fetching and
+// re-rendering anything itself, since Chromium's built-in PDF viewer
+// already does that well.
+func (s *server) handlePDF(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	sc, ok := s.scores.get(path)
+	if !ok {
+		http.Error(w, "unknown file", http.StatusNotFound)
+		return
+	}
+	sc.mu.Lock()
+	pdfPath := sc.pdfPath
+	sc.mu.Unlock()
+	if pdfPath == "" {
+		http.Error(w, "no pdf available for this file", http.StatusNotFound)
+		return
+	}
+	b, err := os.ReadFile(pdfPath)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
 	w.Write(b)
 }
 
@@ -202,6 +237,41 @@ func (s *server) handleClose(w http.ResponseWriter, r *http.Request) {
 	}
 	s.scores.close(req.Path)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// switchFormatAndRebuild switches the output format new builds use, rebuilds
+// every open file with it, and only then persists the choice - mirroring
+// switchVersionAndRebuild below, for the same reason: the frontend polls
+// /api/format and shows the requested format as merely pending until this
+// finishes, rather than claiming it's active while open documents still
+// reflect the previous format.
+func (s *server) switchFormatAndRebuild(format string) {
+	s.scores.setFormat(format)
+	s.rebuildAll()
+	if err := s.versions.setFormat(format); err != nil {
+		log.Printf("saving output format: %v", err)
+	}
+}
+
+func (s *server) handleFormat(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"format": s.versions.formatValue()})
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Format string `json:"format"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Format != "svg" && req.Format != "pdf") {
+		http.Error(w, "format must be \"svg\" or \"pdf\"", http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+	go s.switchFormatAndRebuild(req.Format)
 }
 
 type lilypondListResponse struct {

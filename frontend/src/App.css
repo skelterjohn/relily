@@ -140,6 +140,30 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
+.formatToggle {
+  display: flex;
+  gap: 6px;
+}
+
+.formatOption {
+  flex: 1 1 0;
+  text-align: center;
+  padding: 6px 10px;
+  border: 1px solid #555;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.formatOption:hover {
+  border-color: #777;
+}
+
+.formatOption.active {
+  background: #2d6cdf;
+  border-color: #2d6cdf;
+}
+
 .modalOverlay {
   position: fixed;
   inset: 0;
@@ -325,6 +349,19 @@
   inset: 0;
   background: rgba(128, 128, 128, 0.45);
   pointer-events: none;
+}
+
+.pdfViewer {
+  padding: 0;
+  overflow: hidden;
+}
+
+.pdfFrame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: white;
 }
 
 .page + .page {

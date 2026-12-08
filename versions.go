@@ -27,6 +27,7 @@ type versionConfig struct {
 	path     string
 	Versions []lilypondVersion `json:"versions"`
 	Active   string            `json:"active"`
+	Format   string            `json:"format"` // "svg" or "pdf" - output format, persisted alongside version choice
 }
 
 func configFilePath() (string, error) {
@@ -65,6 +66,10 @@ func newVersionConfig(explicit string) (*versionConfig, error) {
 		if len(vc.Versions) > 0 {
 			vc.Active = highestByPath(vc.Versions)
 		}
+	}
+
+	if vc.Format != "pdf" {
+		vc.Format = "svg"
 	}
 
 	if err := vc.save(); err != nil {
@@ -115,6 +120,19 @@ func (vc *versionConfig) activePath() string {
 func (vc *versionConfig) setActive(path string) error {
 	vc.mu.Lock()
 	vc.Active = path
+	vc.mu.Unlock()
+	return vc.save()
+}
+
+func (vc *versionConfig) formatValue() string {
+	vc.mu.Lock()
+	defer vc.mu.Unlock()
+	return vc.Format
+}
+
+func (vc *versionConfig) setFormat(format string) error {
+	vc.mu.Lock()
+	vc.Format = format
 	vc.mu.Unlock()
 	return vc.save()
 }

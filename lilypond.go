@@ -36,6 +36,9 @@ type score struct {
 	buildAt  time.Time     // when the in-progress (or most recent) build started
 	buildFor time.Duration // wall time of the most recently *finished* build; meaningless while building
 	includes []string      // absolute paths this score \includes, transitively (see includes.go)
+	format   string        // "svg" or "pdf" - whichever this score was *last built* with, which can briefly lag the global setting while a switch is rebuilding
+	pdfPath  string        // set when format == "pdf" and the build succeeded; empty otherwise
+	rev      int           // incremented after every build attempt, so the frontend can tell a finished rebuild from a no-op poll without comparing content
 }
 
 // scoreSet is the live set of watched files. It starts from the command-line
@@ -48,13 +51,14 @@ type score struct {
 type scoreSet struct {
 	mu        sync.RWMutex
 	lily      string
+	format    string // "svg" or "pdf" - the output format new builds use (see setFormat)
 	scores    map[string]*score
 	order     []string           // display/open order
 	watchHook func(string) error // set by main() once the watcher exists; lets build() start watching a newly-discovered \include's directory
 }
 
-func newScoreSet(lily string, paths []string) *scoreSet {
-	ss := &scoreSet{lily: lily, scores: map[string]*score{}}
+func newScoreSet(lily, format string, paths []string) *scoreSet {
+	ss := &scoreSet{lily: lily, format: format, scores: map[string]*score{}}
 	for _, p := range paths {
 		ss.open(p)
 	}
@@ -64,6 +68,14 @@ func newScoreSet(lily string, paths []string) *scoreSet {
 func (ss *scoreSet) setLily(path string) {
 	ss.mu.Lock()
 	ss.lily = path
+	ss.mu.Unlock()
+}
+
+// setFormat changes the output format new builds use ("svg" or "pdf").
+// Doesn't rebuild anything itself - see server.switchFormatAndRebuild.
+func (ss *scoreSet) setFormat(format string) {
+	ss.mu.Lock()
+	ss.format = format
 	ss.mu.Unlock()
 }
 
@@ -194,6 +206,7 @@ func (ss *scoreSet) build(path string) {
 	}
 	ss.mu.RLock()
 	lily := ss.lily
+	format := ss.format
 	ss.mu.RUnlock()
 
 	// buildMu serializes concurrent build() calls for this score (e.g. a
@@ -230,7 +243,18 @@ func (ss *scoreSet) build(path string) {
 		}
 	}
 
-	cmd := exec.Command(lily, "-dbackend=svg", "-dpoint-and-click", "-o", s.base, s.path)
+	var args []string
+	if format == "pdf" {
+		// Default backend: no \include'd \book/\bookpart splitting assumed,
+		// so even a multi-\score file (e.g. two pieces in one .ly) still
+		// lands in a single "<base>.pdf" - confirmed against a real
+		// multi-score file; LilyPond concatenates them into one PDF rather
+		// than numbering separate outputs the way it does for SVG pages.
+		args = []string{"-o", s.base, s.path}
+	} else {
+		args = []string{"-dbackend=svg", "-dpoint-and-click", "-o", s.base, s.path}
+	}
+	cmd := exec.Command(lily, args...)
 	cmd.Dir = s.dir
 	hideWindow(cmd)
 	w := &liveLogWriter{s: s}
@@ -241,12 +265,21 @@ func (ss *scoreSet) build(path string) {
 	s.mu.Lock()
 	s.building = false
 	s.buildFor = time.Since(s.buildAt)
+	s.format = format
+	s.rev++
 	if err != nil {
 		s.lastErr = string(s.log)
 		s.pages = nil
+		s.pdfPath = ""
 	} else {
 		s.lastErr = ""
-		s.pages = s.collectPages()
+		if format == "pdf" {
+			s.pages = nil
+			s.pdfPath = filepath.Join(s.dir, s.base+".pdf")
+		} else {
+			s.pdfPath = ""
+			s.pages = s.collectPages()
+		}
 	}
 	s.mu.Unlock()
 }
@@ -269,6 +302,7 @@ func (w *liveLogWriter) Write(p []byte) (int, error) {
 
 func (s *score) cleanOutputs() {
 	os.Remove(filepath.Join(s.dir, s.base+".svg"))
+	os.Remove(filepath.Join(s.dir, s.base+".pdf"))
 	candidates, _ := filepath.Glob(filepath.Join(s.dir, s.base+"-*.svg"))
 	for _, f := range candidates {
 		if pageNumRe.MatchString(filepath.Base(f)) {
