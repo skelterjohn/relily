@@ -1,6 +1,6 @@
-/lilysvg.exe
-/lilysvg.exe~
-/lilysvg
+/relily.exe
+/relily.exe~
+/relily
 testdata/*.svg
 /frontend/node_modules
 /frontend/dist

@@ -14,7 +14,7 @@ func openFilesPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "lilysvg", "openfiles.json"), nil
+	return filepath.Join(dir, "relily", "openfiles.json"), nil
 }
 
 type openFilesState struct {

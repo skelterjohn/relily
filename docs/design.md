@@ -1,4 +1,4 @@
-# lilysvg design
+# relily design
 
 Status: draft v0, expect this to change as we build.
 
@@ -55,7 +55,7 @@ the `.ly` changes.
   score may need a specific version" scenario this was scoped for.
   **Implemented**: a hamburger menu in the top-right of the header opens a
   modal with a dropdown of known versions (persisted to
-  `%AppData%\lilysvg\config.json` on Windows, auto-discovered from
+  `%AppData%\relily\config.json` on Windows, auto-discovered from
   `C:\Program Files (x86)\lilypond-*\bin\lilypond.exe` plus `PATH` on first
   run) and a "Find another…" action to add one not already known - the
   native file dialog in the Wails shell, a typed path in a plain browser
@@ -120,7 +120,7 @@ the `.ly` changes.
   gets full HMR in a regular browser tab - the native file-dialog bindings
   just aren't available there, falling back to the typed-path modal.
 - **Version selection.** A config file (likely
-  `~/.config/lilysvg/config.json`, with a per-project override) holds a list
+  `~/.config/relily/config.json`, with a per-project override) holds a list
   of `{label, path}` entries plus which one is active. On Windows, installs
   live at `C:\Program Files (x86)\lilypond-<version>\bin\lilypond.exe`
   (never on `PATH`), so the version number can be read straight out of the

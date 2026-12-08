@@ -34,7 +34,7 @@ func configFilePath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "lilysvg", "config.json"), nil
+	return filepath.Join(dir, "relily", "config.json"), nil
 }
 
 // newVersionConfig loads the persisted config (if any), auto-discovers

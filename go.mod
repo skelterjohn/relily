@@ -1,4 +1,4 @@
-module github.com/skelterjohn/lilysvg
+module github.com/skelterjohn/relily
 
 go 1.26.0
 

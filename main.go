@@ -8,7 +8,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 )
 
-// lilysvg is a single binary: the window, the HTTP handlers, the file
+// relily is a single binary: the window, the HTTP handlers, the file
 // watcher, and the embedded frontend (frontend/dist, embedded in server.go)
 // all live in one process now. An earlier version split this into a thin
 // Wails shell that spawned a separate server binary as a child process and
@@ -23,7 +23,7 @@ func main() {
 
 	app := NewApp()
 	err := wails.Run(&options.App{
-		Title:  "lilysvg",
+		Title:  "relily",
 		Width:  1100,
 		Height: 850,
 		AssetServer: &assetserver.Options{

@@ -1,4 +1,4 @@
-# lilysvg
+# relily
 
 A fast feedback loop for editing LilyPond files: watch one or more `.ly` files, rebuild to SVG on change, and live-refresh a browser view. Click a note to jump to its spot in the source.
 
@@ -14,7 +14,7 @@ Requires Go, Node, [Wails v2](https://wails.io), and a `lilypond` binary (on
 
 ```
 wails build
-build\bin\lilysvg.exe path\to\score.ly [path\to\another.ly ...]
+build\bin\relily.exe path\to\score.ly [path\to\another.ly ...]
 ```
 
 `wails build` handles everything in one step: installs/builds the frontend,
@@ -27,7 +27,7 @@ without pointing it at real work.
 
 **Fast frontend iteration**, without a full `wails build` per change: run
 ```
-build\bin\lilysvg.exe path\to\score.ly   # or any already-built binary
+build\bin\relily.exe path\to\score.ly   # or any already-built binary
 ```
 alongside
 ```
