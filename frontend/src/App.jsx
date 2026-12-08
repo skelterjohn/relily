@@ -378,7 +378,18 @@ function ScorePanel({ path, active, error, pages, building, format, rev }) {
         {rev > 0 && (
           <iframe
             className="pdfFrame"
-            src={'/api/pdf?path=' + encodeURIComponent(path) + '&rev=' + rev}
+            // Chromium's built-in PDF viewer (Adobe-style open params, same
+            // in the Wails window and a plain browser tab) reads these from
+            // the fragment, not the query string - toolbar=0 drops the
+            // print/download/zoom bar, navpanes=0 keeps the bookmarks/thumb
+            // panel closed, so only the rendered page shows.
+            src={
+              '/api/pdf?path=' +
+              encodeURIComponent(path) +
+              '&rev=' +
+              rev +
+              '#toolbar=0&navpanes=0'
+            }
             title={path}
           />
         )}
