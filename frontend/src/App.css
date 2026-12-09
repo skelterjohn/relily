@@ -174,22 +174,26 @@
    stack the way the spec suggests it should have in this WebView2 build.
    Same border-overlap idea as .tab.active detouring .tabs' border around
    itself: .dropdown keeps a full, continuous border including the top,
-   and this sits exactly on top of the stretch behind it. top/right are
-   relative to .dropdown's *padding* box, so -1px reaches past that to
-   its actual border edge on each side; translateY(-100%) sticks it up
-   flush above dropdown's top edge without hardcoding a height.
+   and this sits exactly on top of the stretch behind it.
    border-bottom-color hides this element's *own* bottom border (was
    drawing a second line right on top of .dropdown's, even once the
-   stacking/coverage itself was correct). top is nudged an extra 2px
-   past the exact math (-3px, not -1px) as a deliberate overlap margin -
-   combining transform with 1px offsets left a hairline gap in testing,
-   almost certainly sub-pixel rounding between the transformed layer and
-   the plain border beneath it; a few extra pixels of the same solid
-   color overlapping is invisible, so it's cheaper to overshoot than to
-   chase exact alignment. */
+   stacking/coverage itself was correct).
+   top/right position this relative to .dropdown's *padding* box (1px
+   inside its actual border on every side); translateY(-100%) then flips
+   it to sit flush above by its own height, without hardcoding one. A
+   top of exactly -1px lands the bottom edge precisely on .dropdown's
+   border line - zero gap, zero overlap, and apparently too exact:
+   combining transform with 1px offsets left a hairline gap in testing
+   (sub-pixel rounding between the transformed layer and the plain
+   border beneath it, most likely). The previous fix pushed top *more*
+   negative (-3px), which actually shifts the result the wrong way -
+   lifting the bottom edge higher, widening the gap instead of closing
+   it. top needs to be *less* negative than -1 (here, +1px) to push the
+   bottom edge past the border and into .dropdown, for genuine overlap
+   rather than exact-touching. */
 .dropdown .hamburger {
   position: absolute;
-  top: -3px;
+  top: 1px;
   right: -1px;
   transform: translateY(-100%);
   border-bottom-color: transparent;
