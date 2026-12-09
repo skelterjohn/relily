@@ -148,11 +148,16 @@
   color: #fff;
 }
 
+/* margin-top: -2px (not 0) is deliberate: it shifts .dropdown's own
+   border 2px further up/behind where the hamburger sits, as a safety
+   margin against sub-pixel rounding, *without moving the hamburger
+   itself* - see the comment on .dropdown .hamburger below for why that
+   matters and how the two offsets are paired. */
 .dropdown {
   position: absolute;
   top: 100%;
   right: 0;
-  margin-top: 0;
+  margin-top: -2px;
   z-index: 10;
   background: #2a2a2a;
   border: 1px solid rgba(255, 255, 255, 0.45);
@@ -178,19 +183,18 @@
    border-bottom-color hides this element's *own* bottom border (was
    drawing a second line right on top of .dropdown's, even once the
    stacking/coverage itself was correct).
-   top/right position this relative to .dropdown's *padding* box (1px
-   inside its actual border on every side); translateY(-100%) then flips
-   it to sit flush above by its own height, without hardcoding one. A
-   top of exactly -1px lands the bottom edge precisely on .dropdown's
-   border line - zero gap, zero overlap, and apparently too exact:
-   combining transform with 1px offsets left a hairline gap in testing
-   (sub-pixel rounding between the transformed layer and the plain
-   border beneath it, most likely). The previous fix pushed top *more*
-   negative (-3px), which actually shifts the result the wrong way -
-   lifting the bottom edge higher, widening the gap instead of closing
-   it. top needs to be *less* negative than -1 (here, +1px) to push the
-   bottom edge past the border and into .dropdown, for genuine overlap
-   rather than exact-touching. */
+   The previous overlap-margin attempt pushed *this element* 2px further
+   down into .dropdown for safety against sub-pixel rounding - which
+   visibly moved the button itself by those same 2px every time the menu
+   opened. Fixed by moving the overlap margin onto .dropdown instead (see
+   its margin-top: -2px above) and compensating this element's own top
+   offset (1px, not the exact-math -1px) so the two shifts cancel out:
+   the hamburger's bottom edge lands at *exactly* the same screen
+   position the closed button already occupies, regardless of
+   .dropdown's -2px margin. top/right are relative to .dropdown's
+   *padding* box (1px inside its actual border on every side);
+   translateY(-100%) flips it to sit flush above by its own height,
+   without hardcoding one. */
 .dropdown .hamburger {
   position: absolute;
   top: 1px;
