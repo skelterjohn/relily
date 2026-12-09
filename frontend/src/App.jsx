@@ -26,10 +26,11 @@ export default function App() {
     () => files.find((f) => f.path === current)?.name,
     [files, current],
   )
+  const windowTitle = activeName ? `relily - ${activeName}` : 'relily'
 
   useEffect(() => {
-    window.runtime?.WindowSetTitle(activeName ? `${activeName} - relily` : 'relily')
-  }, [activeName])
+    window.runtime?.WindowSetTitle(windowTitle)
+  }, [windowTitle])
 
   const loadPages = useCallback(async (path, count) => {
     if (count === 0) {
@@ -218,6 +219,12 @@ export default function App() {
             onClose={() => closePath(current)}
             onDefaults={() => setDefaultsOpen(true)}
           />
+          {/* Centered independently of the (unequal-width) logo/File group
+              on the left and window controls on the right - a real title
+              bar centers its title the same way, which this replaces (see
+              main.go's Frameless: true). pointer-events: none so it's
+              still just drag handle underneath, not an extra click target. */}
+          <div className="menubarTitle">{windowTitle}</div>
           <div className="windowControls">
             <div
               className="winBtn"

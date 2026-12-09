@@ -109,6 +109,7 @@
    menu and window-control buttons override it back to non-draggable so
    dragging the bar doesn't eat their clicks. */
 .menubar {
+  position: relative;
   display: flex;
   align-items: center;
   height: 32px;
@@ -116,6 +117,25 @@
   background: #2a2a2a;
   border-bottom: 1px solid #444;
   --wails-draggable: drag;
+}
+
+/* Centered independent of the unequal-width logo/File group (left) and
+   window controls (right) - a flex layout alone can't do that without
+   a matching spacer on each side, so this sits outside the flex flow
+   entirely. pointer-events: none keeps it from blocking the drag handle
+   underneath - it's a label, not a control. */
+.menubarTitle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: #aaa;
+  pointer-events: none;
 }
 
 .menubarLogo {
