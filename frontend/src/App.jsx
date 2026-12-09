@@ -9,6 +9,11 @@ export default function App() {
   const [logPath, setLogPath] = useState(null) // path whose terminal-output modal is open, or null
   const [defaultsOpen, setDefaultsOpen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
+  // Which top-level menubar menu (File/Help) is open, or null - lifted up
+  // here rather than kept local to each menu so the two can coordinate:
+  // once one is open ("menu mode"), hovering the other should switch
+  // straight to it, the way a native menu bar behaves.
+  const [activeMenu, setActiveMenu] = useState(null)
   const [nativeMenu, setNativeMenu] = useState(false) // true on macOS - see Platform() below
   const requestedRef = useRef(new Set())
   const buildingRef = useRef(new Set()) // paths that were building as of the last poll
@@ -218,11 +223,17 @@ export default function App() {
         <div className="menubar" onDoubleClick={() => window.runtime?.WindowToggleMaximise()}>
           <img className="menubarLogo" src="/logo.svg" alt="" />
           <FileMenu
+            activeMenu={activeMenu}
+            setActiveMenu={setActiveMenu}
             onOpen={pickFile}
             onClose={() => closePath(current)}
             onDefaults={() => setDefaultsOpen(true)}
           />
-          <HelpMenu onAbout={() => setAboutOpen(true)} />
+          <HelpMenu
+            activeMenu={activeMenu}
+            setActiveMenu={setActiveMenu}
+            onAbout={() => setAboutOpen(true)}
+          />
           {/* Centered independently of the (unequal-width) logo/File group
               on the left and window controls on the right - a real title
               bar centers its title the same way, which this replaces (see
@@ -299,6 +310,13 @@ export default function App() {
       {logPath !== null && <LogModal path={logPath} onClose={() => setLogPath(null)} />}
       {defaultsOpen && <DefaultsModal onClose={() => setDefaultsOpen(false)} />}
       {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
+      {/* Shared across both menubar menus now (rather than one scrim per
+          menu) since only one of them can ever be open at once - clicking
+          anywhere outside either menu closes whichever is open. Position:
+          fixed means nesting location doesn't matter for where it
+          actually paints; see .fileMenuButton's own z-index for why it
+          stays clickable/hoverable *through* this despite that. */}
+      {activeMenu && <div className="menuScrim" onClick={() => setActiveMenu(null)} />}
     </div>
   )
 }
@@ -308,58 +326,66 @@ export default function App() {
 // looked and sat wrong next to this app's own dark-themed header right
 // below it. Same three actions (Open.../Close/Defaults...), just as a
 // button living in that header instead, styled to match the rest of it.
-function FileMenu({ onOpen, onClose, onDefaults }) {
-  const [open, setOpen] = useState(false)
+//
+// activeMenu/setActiveMenu are shared with HelpMenu (lifted up into App) -
+// only one of these two can ever be open, so "open" here just means
+// activeMenu === 'file'. That sharing is also what makes the hover-switch
+// below possible: HelpMenu's button runs the exact same check against the
+// exact same state.
+function FileMenu({ activeMenu, setActiveMenu, onOpen, onClose, onDefaults }) {
+  const open = activeMenu === 'file'
 
   function pick(fn) {
-    setOpen(false)
+    setActiveMenu(null)
     fn()
   }
 
   return (
     <div className="fileMenuWrap">
-      <div className="fileMenuButton" onClick={() => setOpen((v) => !v)}>
+      <div
+        className="fileMenuButton"
+        onClick={() => setActiveMenu(open ? null : 'file')}
+        // Only switches on hover once a menu is already open ("menu mode") -
+        // matches a native menu bar, where moving the mouse across unopened
+        // top-level items does nothing, but once you've clicked one open,
+        // sweeping across the others opens each in turn.
+        onMouseEnter={() => {
+          if (activeMenu && !open) setActiveMenu('file')
+        }}
+      >
         File
       </div>
       {open && (
-        <>
-          {/* Same invisible-overlay-catches-the-outside-click approach as
-              the modals (.modalOverlay) - a document-level "mousedown
-              outside this ref" listener turned out not to reliably fire
-              here (reported: neither this menu nor the per-document one
-              dismissed on an outside click), where the overlay click
-              handler the modals already use does. */}
-          <div className="menuScrim" onClick={() => setOpen(false)} />
-          <div className="versionList fileMenuList">
-            <div className="versionOption" onClick={() => pick(onOpen)}>
-              Open...
-            </div>
-            <div className="versionOption" onClick={() => pick(onClose)}>
-              Close
-            </div>
-            <div className="fileMenuDivider" />
-            <div className="versionOption" onClick={() => pick(onDefaults)}>
-              Defaults...
-            </div>
+        <div className="versionList fileMenuList">
+          <div className="versionOption" onClick={() => pick(onOpen)}>
+            Open...
           </div>
-        </>
+          <div className="versionOption" onClick={() => pick(onClose)}>
+            Close
+          </div>
+          <div className="fileMenuDivider" />
+          <div className="versionOption" onClick={() => pick(onDefaults)}>
+            Defaults...
+          </div>
+        </div>
       )}
     </div>
   )
 }
 
 // Same in-app-dropdown-instead-of-native-menu reasoning as FileMenu, right
-// next to it. GitHub/"Report an issue..." just hand off to the OS browser
+// next to it, and sharing its activeMenu/setActiveMenu (see FileMenu's
+// comment). GitHub/"Report an issue..." just hand off to the OS browser
 // (window.runtime.BrowserOpenURL) - nothing here depends on this file's
 // own state the way Open/Close do, so there's no need to thread those
 // through a callback prop the way onOpen/onClose are. "About relily..."
 // opens a modal, which does live in this file's state (see AboutModal),
 // so that one's still a callback prop like FileMenu's onDefaults.
-function HelpMenu({ onAbout }) {
-  const [open, setOpen] = useState(false)
+function HelpMenu({ activeMenu, setActiveMenu, onAbout }) {
+  const open = activeMenu === 'help'
 
   function pick(fn) {
-    setOpen(false)
+    setActiveMenu(null)
     fn()
   }
 
@@ -369,31 +395,34 @@ function HelpMenu({ onAbout }) {
 
   return (
     <div className="fileMenuWrap">
-      <div className="fileMenuButton" onClick={() => setOpen((v) => !v)}>
+      <div
+        className="fileMenuButton"
+        onClick={() => setActiveMenu(open ? null : 'help')}
+        onMouseEnter={() => {
+          if (activeMenu && !open) setActiveMenu('help')
+        }}
+      >
         Help
       </div>
       {open && (
-        <>
-          <div className="menuScrim" onClick={() => setOpen(false)} />
-          <div className="versionList fileMenuList">
-            <div
-              className="versionOption"
-              onClick={() => go('https://github.com/skelterjohn/relily')}
-            >
-              GitHub
-            </div>
-            <div
-              className="versionOption"
-              onClick={() => go('https://github.com/skelterjohn/relily/issues')}
-            >
-              Report an issue...
-            </div>
-            <div className="fileMenuDivider" />
-            <div className="versionOption" onClick={() => pick(onAbout)}>
-              About relily...
-            </div>
+        <div className="versionList fileMenuList">
+          <div
+            className="versionOption"
+            onClick={() => go('https://github.com/skelterjohn/relily')}
+          >
+            GitHub
           </div>
-        </>
+          <div
+            className="versionOption"
+            onClick={() => go('https://github.com/skelterjohn/relily/issues')}
+          >
+            Report an issue...
+          </div>
+          <div className="fileMenuDivider" />
+          <div className="versionOption" onClick={() => pick(onAbout)}>
+            About relily...
+          </div>
+        </div>
       )}
     </div>
   )

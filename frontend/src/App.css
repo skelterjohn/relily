@@ -153,7 +153,14 @@
   --wails-draggable: no-drag;
 }
 
+/* position+z-index above .menuScrim (7) so the button stays clickable and
+   hoverable *through* the scrim once the other menu is open - needed so
+   clicking/hovering File while Help is open (or vice versa) reaches this
+   button directly instead of landing on the scrim and just closing
+   whichever menu was open. See FileMenu/HelpMenu's onMouseEnter. */
 .fileMenuButton {
+  position: relative;
+  z-index: 9;
   padding: 4px 12px;
   border-radius: 4px;
   cursor: pointer;
