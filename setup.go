@@ -40,9 +40,15 @@ func setupApp() http.Handler {
 
 	// No files on the command line (the common case once the app is
 	// installed - it's launched by its shortcut/icon, not a terminal): fall
-	// back to whatever was open last time (see openfiles.go).
+	// back to whatever was open last time, each with its own saved
+	// lily/format (see openfiles.go) - restored onto the scores below once
+	// they exist, not here (restoreOpenFiles only needs the path list).
+	var restored []openFileEntry
 	if len(abs) == 0 {
-		abs = restoreOpenFiles()
+		restored = restoreOpenFiles()
+		for _, e := range restored {
+			abs = append(abs, e.Path)
+		}
 	}
 	if len(abs) == 0 {
 		log.Printf("no files given on startup; open one with the + button")
@@ -59,6 +65,22 @@ func setupApp() http.Handler {
 	log.Printf("using lilypond: %s", lily)
 
 	scores := newScoreSet(lily, vc.formatValue(), abs)
+	// Apply each restored file's own saved settings on top of the defaults
+	// open() just seeded it with - only when restoring (not for files
+	// passed as plain CLI args, which always start from the current
+	// defaults).
+	for _, e := range restored {
+		sc, ok := scores.get(e.Path)
+		if !ok {
+			continue
+		}
+		if e.Lily != "" {
+			sc.setLily(e.Lily)
+		}
+		if e.Format != "" {
+			sc.setWantFormat(e.Format)
+		}
+	}
 	srv := newServer(scores, vc)
 
 	w, err := newWatcher(scores)
@@ -87,13 +109,13 @@ func setupApp() http.Handler {
 // restoreOpenFiles loads the previously-open file set (see openfiles.go),
 // dropping any that no longer exist on disk - e.g. moved or deleted since
 // the app last ran.
-func restoreOpenFiles() []string {
-	var out []string
-	for _, p := range loadOpenFiles() {
-		if _, err := os.Stat(p); err == nil {
-			out = append(out, p)
+func restoreOpenFiles() []openFileEntry {
+	var out []openFileEntry
+	for _, e := range loadOpenFiles() {
+		if _, err := os.Stat(e.Path); err == nil {
+			out = append(out, e)
 		} else {
-			log.Printf("skipping previously-open file that no longer exists: %s", p)
+			log.Printf("skipping previously-open file that no longer exists: %s", e.Path)
 		}
 	}
 	return out

@@ -98,16 +98,6 @@ func newScoreSet(defaultLily, defaultFormat string, paths []string) *scoreSet {
 	return ss
 }
 
-// setDefaults changes what a *newly-opened* file's settings start from.
-// Existing open files are untouched - see server.switchVersionAndRebuild /
-// switchFormatAndRebuild, which apply to one already-open file at a time.
-func (ss *scoreSet) setDefaults(lily, format string) {
-	ss.mu.Lock()
-	ss.defaultLily = lily
-	ss.defaultFormat = format
-	ss.mu.Unlock()
-}
-
 // setWatchHook wires up the function build() calls to start watching a
 // newly-discovered \include's directory. Set once, after the watcher
 // exists (see setup.go) - build() tolerates it being nil for calls that
@@ -116,6 +106,36 @@ func (ss *scoreSet) setWatchHook(hook func(string) error) {
 	ss.mu.Lock()
 	ss.watchHook = hook
 	ss.mu.Unlock()
+}
+
+// persistOpenFiles snapshots every open score's path plus its own
+// lily/wantFormat and writes it out (see openfiles.go). Called after open,
+// close, or any per-document settings change - not just at shutdown - so
+// a crash or kill doesn't lose track of what was open or how each file was
+// configured.
+func (ss *scoreSet) persistOpenFiles() {
+	ss.mu.RLock()
+	order := append([]string(nil), ss.order...)
+	scores := make(map[string]*score, len(order))
+	for p, s := range ss.scores {
+		scores[p] = s
+	}
+	ss.mu.RUnlock()
+
+	entries := make([]openFileEntry, 0, len(order))
+	for _, p := range order {
+		s, ok := scores[p]
+		if !ok {
+			continue
+		}
+		s.mu.Lock()
+		entries = append(entries, openFileEntry{Path: p, Lily: s.lily, Format: s.wantFormat})
+		s.mu.Unlock()
+	}
+
+	if err := saveOpenFiles(entries); err != nil {
+		log.Printf("saving open files: %v", err)
+	}
 }
 
 // scoresAffectedBy returns the open top-level score paths that should be
@@ -146,7 +166,7 @@ func (ss *scoreSet) scoresAffectedBy(path string) []string {
 
 // open adds path to the set if it isn't already there. Returns true if it
 // was actually added (false if it was already open). Persists the new open
-// set immediately (see openfiles.go) rather than waiting for close or
+// set immediately (see persistOpenFiles) rather than waiting for close or
 // shutdown, so a crash or kill doesn't lose track of what was open.
 func (ss *scoreSet) open(path string) bool {
 	ss.mu.Lock()
@@ -164,17 +184,14 @@ func (ss *scoreSet) open(path string) bool {
 		wantFormat: ss.defaultFormat,
 	}
 	ss.order = append(ss.order, path)
-	snapshot := append([]string(nil), ss.order...)
 	ss.mu.Unlock()
 
-	if err := saveOpenFiles(snapshot); err != nil {
-		log.Printf("saving open files: %v", err)
-	}
+	ss.persistOpenFiles()
 	return true
 }
 
 // close removes path from the set, deletes its generated SVG pages, and
-// persists the resulting open set (see open, and openfiles.go).
+// persists the resulting open set (see open, and persistOpenFiles).
 func (ss *scoreSet) close(path string) {
 	ss.mu.Lock()
 	s, ok := ss.scores[path]
@@ -189,12 +206,9 @@ func (ss *scoreSet) close(path string) {
 			break
 		}
 	}
-	snapshot := append([]string(nil), ss.order...)
 	ss.mu.Unlock()
 
-	if err := saveOpenFiles(snapshot); err != nil {
-		log.Printf("saving open files: %v", err)
-	}
+	ss.persistOpenFiles()
 
 	// buildMu, not mu: wait for any in-flight build of this score to finish
 	// before deleting its output files out from under it.

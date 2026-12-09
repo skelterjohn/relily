@@ -251,6 +251,7 @@ func (s *server) switchFormatAndRebuild(file, format string) {
 		return
 	}
 	sc.setWantFormat(format)
+	s.scores.persistOpenFiles() // this file's own saved setting, not just the shared default below
 	s.scores.build(file)
 	if err := s.versions.setFormat(format); err != nil {
 		log.Printf("saving default output format: %v", err)
@@ -318,6 +319,7 @@ func (s *server) switchVersionAndRebuild(file, lilyPath string) {
 		return
 	}
 	sc.setLily(lilyPath)
+	s.scores.persistOpenFiles() // this file's own saved setting, not just the shared default below
 	s.scores.build(file)
 	if err := s.versions.setActive(lilyPath); err != nil {
 		log.Printf("saving default lilypond version: %v", err)

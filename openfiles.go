@@ -17,13 +17,27 @@ func openFilesPath() (string, error) {
 	return filepath.Join(dir, "relily", "openfiles.json"), nil
 }
 
+// openFileEntry is one open file's saved state: which path, and the
+// per-document settings (see lilypond.go) it had - not just the bare path,
+// so reopening a file on launch restores its own lilypond version and
+// output format instead of falling back to whatever the global default
+// happens to be.
+type openFileEntry struct {
+	Path   string `json:"path"`
+	Lily   string `json:"lily"`
+	Format string `json:"format"`
+}
+
 type openFilesState struct {
-	Files []string `json:"files"`
+	Files []openFileEntry `json:"files"`
 }
 
 // loadOpenFiles returns the previously-open file set, or nil if there's no
-// saved state yet (first run, or the file was removed).
-func loadOpenFiles() []string {
+// saved state yet (first run, the file was removed, or it's in the older
+// bare-path-list format from before per-document settings existed - no
+// migration, the file just gets rewritten in the new format the next time
+// anything opens or closes).
+func loadOpenFiles() []openFileEntry {
 	path, err := openFilesPath()
 	if err != nil {
 		return nil
@@ -39,11 +53,12 @@ func loadOpenFiles() []string {
 	return st.Files
 }
 
-// saveOpenFiles persists the current open-file set, overwriting whatever was
-// there before. Called on every open/close (see scoreSet in lilypond.go),
-// not just at shutdown, so the saved state tracks reality even across a
-// crash or kill, not just a clean exit.
-func saveOpenFiles(files []string) error {
+// saveOpenFiles persists the current open-file set (with each file's own
+// settings), overwriting whatever was there before. Called on every
+// open/close and every per-document settings change (see scoreSet and
+// score in lilypond.go), not just at shutdown, so the saved state tracks
+// reality even across a crash or kill, not just a clean exit.
+func saveOpenFiles(entries []openFileEntry) error {
 	path, err := openFilesPath()
 	if err != nil {
 		return err
@@ -51,7 +66,7 @@ func saveOpenFiles(files []string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(openFilesState{Files: files}, "", "  ")
+	b, err := json.MarshalIndent(openFilesState{Files: entries}, "", "  ")
 	if err != nil {
 		return err
 	}
