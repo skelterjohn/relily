@@ -404,9 +404,11 @@ function DocumentMenu({ path }) {
   }, [open])
 
   return (
-    <div className="docMenuWrap" ref={ref}>
-      <div className="hamburger" onClick={() => setOpen((v) => !v)} title="Document settings">
-        ☰
+    <div className={'docMenuWrap' + (open ? ' open' : '')} ref={ref}>
+      <div className="hamburgerRow">
+        <div className="hamburger" onClick={() => setOpen((v) => !v)} title="Document settings">
+          ☰
+        </div>
       </div>
       {open && <VersionMenu filePath={path} />}
     </div>
