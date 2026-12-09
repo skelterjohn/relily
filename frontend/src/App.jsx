@@ -156,6 +156,37 @@ export default function App() {
 
   return (
     <div className="app" onDragOver={onDragOver} onDrop={onDrop}>
+      {/* Replaces the native title bar (see main.go's Frameless: true) -
+          most of this row is a drag handle (the --wails-draggable: drag
+          CSS custom property, Wails' own default), so dragging it moves
+          the window same as a real title bar would; double-click
+          maximizes/restores, also matching a real one. */}
+      <div className="menubar" onDoubleClick={() => window.runtime?.WindowToggleMaximise()}>
+        <FileMenu
+          onOpen={pickFile}
+          onClose={() => closePath(current)}
+          onDefaults={() => setDefaultsOpen(true)}
+        />
+        <div className="windowControls">
+          <div
+            className="winBtn"
+            onClick={() => window.runtime?.WindowMinimise()}
+            title="Minimize"
+          >
+            &#x2013;
+          </div>
+          <div
+            className="winBtn"
+            onClick={() => window.runtime?.WindowToggleMaximise()}
+            title="Maximize"
+          >
+            &#x25a1;
+          </div>
+          <div className="winBtn winBtnClose" onClick={() => window.runtime?.Quit()} title="Close">
+            &#x2715;
+          </div>
+        </div>
+      </div>
       <div className="tabs">
         {files.map((f) => (
           <div
@@ -182,11 +213,6 @@ export default function App() {
         <div className="tabAdd" onClick={pickFile} title="Open a file">
           +
         </div>
-        <FileMenu
-          onOpen={pickFile}
-          onClose={() => closePath(current)}
-          onDefaults={() => setDefaultsOpen(true)}
-        />
       </div>
       {files.map((f) => (
         <ScorePanel

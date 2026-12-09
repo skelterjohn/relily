@@ -103,22 +103,37 @@
   background: #5a5a5a;
 }
 
+/* Stands in for the native title bar removed via main.go's Frameless:
+   true. Nearly all of it is a drag handle (the CSS custom property Wails
+   watches for - see CSSDragProperty/CSSDragValue in main.go); the file
+   menu and window-control buttons override it back to non-draggable so
+   dragging the bar doesn't eat their clicks. */
+.menubar {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  flex: 0 0 auto;
+  background: #2a2a2a;
+  border-bottom: 1px solid #444;
+  --wails-draggable: drag;
+}
+
 .fileMenuWrap {
   position: relative;
-  margin-left: auto;
-  align-self: center;
+  margin-left: 8px;
+  --wails-draggable: no-drag;
 }
 
 .fileMenuButton {
-  padding: 6px 14px;
-  border-radius: 4px 4px 0 0;
+  padding: 4px 12px;
+  border-radius: 4px;
   cursor: pointer;
-  background: #3a3a3a;
   color: #ccc;
 }
 
 .fileMenuButton:hover {
-  background: #5a5a5a;
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
 }
 
 .fileMenuList {
@@ -128,6 +143,33 @@
 .fileMenuDivider {
   border-top: 1px solid #444;
   margin: 4px 0;
+}
+
+.windowControls {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  margin-left: auto;
+  --wails-draggable: no-drag;
+}
+
+.winBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  cursor: pointer;
+  color: #ccc;
+  font-size: 13px;
+}
+
+.winBtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.winBtnClose:hover {
+  background: #e81123;
+  color: #fff;
 }
 
 /* Wraps each document's viewer/error content plus its DocumentMenu overlay.

@@ -29,7 +29,15 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Handler: mux,
 		},
-		OnStartup: app.startup,
+		// No native title bar - the frontend draws its own full-width
+		// menubar instead (see App.jsx's .menubar), which doubles as the
+		// drag handle via the CSSDragProperty/CSSDragValue below (their
+		// values here are also Wails' own defaults - spelled out so this
+		// doesn't silently break if that ever changes upstream).
+		Frameless:       true,
+		CSSDragProperty: "--wails-draggable",
+		CSSDragValue:    "drag",
+		OnStartup:       app.startup,
 		Bind: []interface{}{
 			app,
 		},
