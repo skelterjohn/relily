@@ -25,11 +25,12 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 }
 
-// SelectLyFile opens the native "choose a file" dialog and returns the
-// chosen absolute path, or "" if the user cancelled.
-func (a *App) SelectLyFile() (string, error) {
-	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Open a LilyPond file",
+// SelectLyFiles opens the native "choose files" dialog, letting the user
+// multi-select, and returns the chosen absolute paths (empty if
+// cancelled).
+func (a *App) SelectLyFiles() ([]string, error) {
+	return runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Open LilyPond files",
 		Filters: []runtime.FileFilter{
 			{DisplayName: "LilyPond files (*.ly, *.ily)", Pattern: "*.ly;*.ily"},
 			{DisplayName: "All files (*.*)", Pattern: "*.*"},

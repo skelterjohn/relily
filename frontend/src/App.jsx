@@ -140,17 +140,29 @@ export default function App() {
 
   async function pickFile() {
     // Only present when running inside the Wails desktop shell, which can
-    // show a real native dialog and hand back a real path - a plain
+    // show a real native dialog and hand back real paths - a plain
     // browser tab has no way to do that (see OpenFileModal).
-    const selectLyFile = window.go?.main?.App?.SelectLyFile
-    if (!selectLyFile) {
+    const selectLyFiles = window.go?.main?.App?.SelectLyFiles
+    if (!selectLyFiles) {
       setModalPath('')
       return
     }
     try {
-      const path = await selectLyFile()
-      if (path) {
-        await openPath(path)
+      const paths = await selectLyFiles()
+      // Opened one at a time (not Promise.all) so a failure partway
+      // through still leaves the earlier ones open rather than racing
+      // loadFiles/setCurrent calls against each other - each openPath
+      // already awaits its own /api/open + refetch before the next starts.
+      const errors = []
+      for (const path of paths || []) {
+        try {
+          await openPath(path)
+        } catch (err) {
+          errors.push(`${path}: ${err.message || err}`)
+        }
+      }
+      if (errors.length) {
+        alert(errors.join('\n'))
       }
     } catch (err) {
       alert(err.message || String(err))
