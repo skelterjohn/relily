@@ -149,13 +149,15 @@
 /* While the dropdown is open, the hamburger reads as that panel's own
    header rather than a separate floating button sitting above it: flush
    against the dropdown (no gap - see .dropdown's margin-top: 0), square
-   where the two meet instead of each rounding its own corner there. Full
-   border on both (not trying to hide the seam) and no shadow of its own
-   here - the combined shape gets its lift from the dropdown's shadow
-   below instead of each box casting one. docMenuWrap's explicit "open"
-   class (not a :has() selector - WebView2's Chromium build doesn't
-   support it) is what drives this. */
+   where the two meet instead of each rounding its own corner there, and no
+   border drawn along that shared edge - so the background runs
+   continuously from one into the other instead of a line cutting across
+   it. No shadow of its own either; the combined shape gets its lift from
+   the dropdown's shadow below instead of each box casting one.
+   docMenuWrap's explicit "open" class (not a :has() selector - WebView2's
+   Chromium build doesn't support it) is what drives this. */
 .docMenuWrap.open .hamburger {
+  border-bottom-color: transparent;
   border-radius: 4px 4px 0 0;
   box-shadow: none;
 }
@@ -168,6 +170,7 @@
   z-index: 10;
   background: #2a2a2a;
   border: 1px solid rgba(255, 255, 255, 0.45);
+  border-top: none;
   border-radius: 0 0 8px 8px;
   padding: 16px;
   width: 320px;
