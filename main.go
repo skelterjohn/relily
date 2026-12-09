@@ -29,6 +29,7 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Handler: mux,
 		},
+		Menu:      app.Menu(),
 		OnStartup: app.startup,
 		Bind: []interface{}{
 			app,

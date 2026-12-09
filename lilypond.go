@@ -98,6 +98,34 @@ func newScoreSet(defaultLily, defaultFormat string, paths []string) *scoreSet {
 	return ss
 }
 
+// setDefaultLily/setDefaultFormat change what a *newly-opened* file's
+// settings start from (see the "File > Defaults..." menu) - already-open
+// files are untouched; see server.applyDefaultsToAll for pushing the
+// current defaults onto them explicitly.
+func (ss *scoreSet) setDefaultLily(path string) {
+	ss.mu.Lock()
+	ss.defaultLily = path
+	ss.mu.Unlock()
+}
+
+func (ss *scoreSet) defaultLilyValue() string {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	return ss.defaultLily
+}
+
+func (ss *scoreSet) setDefaultFormat(format string) {
+	ss.mu.Lock()
+	ss.defaultFormat = format
+	ss.mu.Unlock()
+}
+
+func (ss *scoreSet) defaultFormatValue() string {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	return ss.defaultFormat
+}
+
 // setWatchHook wires up the function build() calls to start watching a
 // newly-discovered \include's directory. Set once, after the watcher
 // exists (see setup.go) - build() tolerates it being nil for calls that

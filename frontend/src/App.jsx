@@ -7,8 +7,10 @@ export default function App() {
   const [pagesByPath, setPagesByPath] = useState({})
   const [modalPath, setModalPath] = useState(null) // null = closed, string (possibly '') = open
   const [logPath, setLogPath] = useState(null) // path whose terminal-output modal is open, or null
+  const [defaultsOpen, setDefaultsOpen] = useState(false)
   const requestedRef = useRef(new Set())
   const buildingRef = useRef(new Set()) // paths that were building as of the last poll
+  const currentRef = useRef(null) // mirrors `current`, for the native-menu event handlers below (set up once, so they'd otherwise close over a stale value)
 
   const buildingPaths = useMemo(
     () => new Set(files.filter((f) => f.building).map((f) => f.path)),
@@ -93,8 +95,8 @@ export default function App() {
     return data.path
   }
 
-  async function closeTab(e, path) {
-    e.stopPropagation()
+  async function closePath(path) {
+    if (!path) return
     await fetch('/api/close', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -108,6 +110,11 @@ export default function App() {
     })
     const data = await loadFiles()
     setCurrent((prev) => (prev === path ? (data[0]?.path ?? null) : prev))
+  }
+
+  async function closeTab(e, path) {
+    e.stopPropagation()
+    await closePath(path)
   }
 
   async function pickFile() {
@@ -128,6 +135,28 @@ export default function App() {
       alert(err.message || String(err))
     }
   }
+
+  useEffect(() => {
+    currentRef.current = current
+  }, [current])
+
+  // The native "File" menu (see app.go's Menu()) can't run this logic
+  // itself - "Open..." needs the same native-dialog-then-POST flow as the
+  // + button, "Close" needs whichever file is currently focused, and only
+  // the frontend knows either of those. Each item just emits an event
+  // (window.runtime comes from the Wails webview itself, not the
+  // window.go bindings used elsewhere - absent in a plain browser tab, so
+  // these are all optional-chained and simply never fire there).
+  useEffect(() => {
+    const offOpen = window.runtime?.EventsOn('menu:open', pickFile)
+    const offClose = window.runtime?.EventsOn('menu:close', () => closePath(currentRef.current))
+    const offDefaults = window.runtime?.EventsOn('menu:defaults', () => setDefaultsOpen(true))
+    return () => {
+      offOpen?.()
+      offClose?.()
+      offDefaults?.()
+    }
+  }, [])
 
   function onDragOver(e) {
     e.preventDefault()
@@ -197,6 +226,7 @@ export default function App() {
         />
       )}
       {logPath !== null && <LogModal path={logPath} onClose={() => setLogPath(null)} />}
+      {defaultsOpen && <DefaultsModal onClose={() => setDefaultsOpen(false)} />}
     </div>
   )
 }
@@ -478,16 +508,32 @@ function OpenFileModal({ initialPath, onClose, onOpen }) {
   )
 }
 
-// A two-way toggle for the output format *this one file* builds with, next
-// to (but independent of) the LilyPond version picker in the same
-// per-document menu. Switching it rebuilds just this file in the
-// background; the panel picks up the new format once that rebuild finishes
-// (see ScorePanel), via the format field /api/files reports per file.
+// Both a per-document setting (/api/format?file=X, /api/lilypond?file=X)
+// and the shared "new file" defaults (same endpoints, just without
+// ?file=/"file") are served by the same backend handlers in dual mode -
+// these two helpers are what let SettingsFields below be the single
+// component for both, rather than two near-identical copies that would
+// drift out of sync as options get added.
+function fileQuery(filePath) {
+  return filePath ? '?file=' + encodeURIComponent(filePath) : ''
+}
+
+function withFile(filePath, body) {
+  return filePath ? { file: filePath, ...body } : body
+}
+
+// A two-way toggle for the output format builds use - either *this one
+// file*'s (filePath given, from the per-document menu) or the shared
+// default new files start from (filePath omitted, from the Defaults
+// dialog). Per-file, switching it rebuilds just this file in the
+// background; the panel picks up the new format once that rebuild
+// finishes (see ScorePanel), via the format field /api/files reports per
+// file.
 function FormatToggle({ filePath }) {
   const [format, setFormat] = useState('svg')
 
   useEffect(() => {
-    fetch('/api/format?file=' + encodeURIComponent(filePath))
+    fetch('/api/format' + fileQuery(filePath))
       .then((res) => res.json())
       .then((data) => setFormat(data.format || 'svg'))
   }, [filePath])
@@ -498,7 +544,7 @@ function FormatToggle({ filePath }) {
     await fetch('/api/format', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file: filePath, format: next }),
+      body: JSON.stringify(withFile(filePath, { format: next })),
     })
   }
 
@@ -520,7 +566,14 @@ function FormatToggle({ filePath }) {
   )
 }
 
-function VersionMenu({ filePath, onToggle }) {
+// The actual settings controls (format toggle + LilyPond version picker),
+// shared by both VersionMenu (the per-document hamburger dropdown) and
+// DefaultsModal (the "File > Defaults..." dialog) - filePath present means
+// "this one document," omitted means "the shared defaults for new files."
+// Keeping this as one component is the point: a new setting added here
+// shows up in both places automatically, instead of two copies silently
+// drifting apart.
+function SettingsFields({ filePath }) {
   const [versions, setVersions] = useState([])
   const [active, setActive] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -528,7 +581,7 @@ function VersionMenu({ filePath, onToggle }) {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    fetch('/api/lilypond?file=' + encodeURIComponent(filePath))
+    fetch('/api/lilypond' + fileQuery(filePath))
       .then((res) => res.json())
       .then((data) => {
         setVersions(data.versions || [])
@@ -547,7 +600,7 @@ function VersionMenu({ filePath, onToggle }) {
     const res = await fetch('/api/lilypond/active', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file: filePath, path }),
+      body: JSON.stringify(withFile(filePath, { path })),
     })
     if (!res.ok) {
       setError(await res.text())
@@ -565,7 +618,7 @@ function VersionMenu({ filePath, onToggle }) {
     const res = await fetch('/api/lilypond/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file: filePath, path: path.trim() }),
+      body: JSON.stringify(withFile(filePath, { path: path.trim() })),
     })
     if (!res.ok) {
       setError(await res.text())
@@ -596,10 +649,7 @@ function VersionMenu({ filePath, onToggle }) {
   const activeLabel = versions.find((v) => v.path === active)?.label || active || '(none)'
 
   return (
-    <div className="dropdown">
-      <div className="hamburger" onClick={onToggle} title="Document settings">
-        ☰
-      </div>
+    <>
       <FormatToggle filePath={filePath} />
       {/* A select-style chooser, but not a native <select>: a native one's
           OS-rendered option popup can emit a mousedown that the
@@ -649,6 +699,47 @@ function VersionMenu({ filePath, onToggle }) {
         </div>
       )}
       {error && <div className="modalError">{error}</div>}
+    </>
+  )
+}
+
+function VersionMenu({ filePath, onToggle }) {
+  return (
+    <div className="dropdown">
+      <div className="hamburger" onClick={onToggle} title="Document settings">
+        ☰
+      </div>
+      <SettingsFields filePath={filePath} />
+    </div>
+  )
+}
+
+// Opened from the native "File > Defaults..." menu item (see app.go and
+// the menu:defaults listener in App). Same SettingsFields as the
+// per-document dropdown, just without a filePath - so it reads and writes
+// the shared defaults new files start from, rather than one file's own
+// setting - plus "apply to all," which isn't meaningful in the
+// per-document context at all (a file can't apply its own setting to
+// itself).
+function DefaultsModal({ onClose }) {
+  async function applyToAll() {
+    await fetch('/api/defaults/apply-all', { method: 'POST' })
+  }
+
+  return (
+    <div className="modalOverlay" onClick={onClose}>
+      <div className="modal defaultsModal" onClick={(e) => e.stopPropagation()}>
+        <div className="modalTitle">Defaults for new files</div>
+        <SettingsFields />
+        <div className="modalActions">
+          <button type="button" onClick={applyToAll}>
+            Apply to all open files
+          </button>
+          <button type="button" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
