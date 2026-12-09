@@ -55,6 +55,7 @@ func (s *server) Mux() http.Handler {
 	mux.HandleFunc("/api/log", s.handleLog)
 	mux.HandleFunc("/api/open", s.handleOpen)
 	mux.HandleFunc("/api/close", s.handleClose)
+	mux.HandleFunc("/api/reorder", s.handleReorder)
 	mux.HandleFunc("/api/format", s.handleFormat)
 	mux.HandleFunc("/api/lilypond", s.handleLilypondList)
 	mux.HandleFunc("/api/lilypond/active", s.handleLilypondActive)
@@ -241,6 +242,30 @@ func (s *server) handleClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.scores.close(req.Path)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleReorder applies a drag-to-reorder of the tab strip (see
+// draggedPath/handleTabDrop in App.jsx). The frontend sends its whole new
+// order each time rather than a from/to index pair - simpler on both ends,
+// and avoids any question of whose index numbering (this request's, or
+// whatever the next /api/files poll returns) is authoritative.
+func (s *server) handleReorder(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Order []string `json:"order"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if err := s.scores.reorder(req.Order); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

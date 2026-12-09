@@ -333,6 +333,30 @@ func (ss *scoreSet) list() []string {
 	return out
 }
 
+// reorder replaces the display/open order wholesale - used when the user
+// drags a tab to a new position. newOrder must be some permutation of the
+// currently open paths; anything else is rejected rather than guessed at
+// (e.g. silently dropping an unrecognized path), since a mismatch here
+// means the frontend's own idea of what's open is already stale.
+func (ss *scoreSet) reorder(newOrder []string) error {
+	ss.mu.Lock()
+	if len(newOrder) != len(ss.order) {
+		ss.mu.Unlock()
+		return fmt.Errorf("order has %d paths, expected %d", len(newOrder), len(ss.order))
+	}
+	for _, p := range newOrder {
+		if _, ok := ss.scores[p]; !ok {
+			ss.mu.Unlock()
+			return fmt.Errorf("not an open file: %s", p)
+		}
+	}
+	ss.order = append([]string(nil), newOrder...)
+	ss.mu.Unlock()
+
+	ss.persistOpenFiles()
+	return nil
+}
+
 func (ss *scoreSet) get(path string) (*score, bool) {
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()

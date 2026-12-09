@@ -9,14 +9,24 @@
   height: 100%;
 }
 
+/* A column of .tabRow strips, not a single flex-wrap row - which row
+   each tab lands in is decided in JS (see recomputeTabRows in App.jsx),
+   not by the browser's own wrapping, so that keeping the active tab's
+   row at the bottom can just reorder whole rows instead of fighting
+   flex-wrap's own reflow. */
 .tabs {
   display: flex;
+  flex-direction: column;
   gap: 4px;
   padding: 8px 8px 0;
   background: #4a4a4a;
-  flex-wrap: wrap;
   border-bottom: 1px solid white;
   flex: 0 0 auto;
+}
+
+.tabRow {
+  display: flex;
+  gap: 4px;
 }
 
 .tab {
@@ -39,6 +49,17 @@
 
 .tab.error {
   background: #7a2020;
+}
+
+.tab.dragging {
+  opacity: 0.4;
+}
+
+/* Marks where the dragged tab would land, not the tab under the cursor
+   itself - always "insert before" (see tabDrop), so the indicator belongs
+   on the left edge regardless of which side the drag approached from. */
+.tab.dragOver {
+  border-left: 2px solid #2d6cdf;
 }
 
 /* Same class list applied to both the SVG icons and the spinner span so
