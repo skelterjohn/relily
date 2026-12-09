@@ -143,8 +143,10 @@
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
+/* Background stays fixed on hover (not a lighter shade like a typical
+   button) - it needs to keep matching .dropdown's background exactly,
+   including while hovered. */
 .hamburger:hover {
-  background: #3a3a3a;
   color: #fff;
 }
 
