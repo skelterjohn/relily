@@ -116,11 +116,6 @@
   flex-direction: column;
 }
 
-/* Closed: just wraps the hamburger button tightly. Open: becomes the menu
-   panel itself - the hamburger row and the dropdown content both live
-   inside this one bordered/colored box instead of being two separate
-   boxes stacked together, so the panel visibly extends up and over the
-   hamburger's row rather than starting right below it. */
 .docMenuWrap {
   position: absolute;
   top: 8px;
@@ -129,65 +124,57 @@
      collide with the scrollbar. */
   right: 24px;
   z-index: 5;
-  display: flex;
-  flex-direction: column;
-}
-
-.docMenuWrap.open {
-  width: 320px;
-  max-width: 90vw;
-  background: #2a2a2a;
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-}
-
-.hamburgerRow {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.docMenuWrap.open .hamburgerRow {
-  padding: 6px 6px 0;
 }
 
 /* Floats over sheet music or a PDF page, not the dark header it used to
-   sit in - needs its own visible chrome (the soft white outline) rather
-   than relying on a dark background behind it for contrast, when it's a
-   standalone closed button. Open, it's just an icon inside the panel (see
-   .docMenuWrap.open .hamburger) - same background as the panel around it,
-   no border/shadow of its own. */
+   sit in - needs its own visible chrome (the soft white outline), and the
+   same background color as the dropdown below it (not merged into one
+   element - just matched so the two read as one component when touching). */
 .hamburger {
   padding: 4px 10px;
   border: 1px solid rgba(255, 255, 255, 0.45);
   border-radius: 4px;
   cursor: pointer;
   font-size: 16px;
-  background: rgba(30, 30, 30, 0.7);
+  background: #2a2a2a;
   color: #eee;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
 .hamburger:hover {
-  background: rgba(30, 30, 30, 0.9);
+  background: #3a3a3a;
   color: #fff;
 }
 
+/* While the dropdown is open, the hamburger reads as that panel's own
+   header rather than a separate floating button sitting above it: flush
+   against the dropdown (no gap - see .dropdown's margin-top: 0), square
+   where the two meet instead of each rounding its own corner there, and no
+   border drawn along that shared edge. docMenuWrap's explicit "open"
+   class (not a :has() selector - WebView2's Chromium build doesn't
+   support it) is what drives this. */
 .docMenuWrap.open .hamburger {
-  background: transparent;
-  border: none;
-  box-shadow: none;
-}
-
-.docMenuWrap.open .hamburger:hover {
-  background: rgba(255, 255, 255, 0.1);
+  border-bottom-color: transparent;
+  border-radius: 4px 4px 0 0;
 }
 
 .dropdown {
-  padding: 0 16px 16px;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 0;
+  z-index: 10;
+  background: #2a2a2a;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-top: none;
+  border-radius: 0 0 8px 8px;
+  padding: 16px;
+  width: 320px;
+  max-width: 90vw;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
 .formatToggle {
