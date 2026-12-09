@@ -130,11 +130,9 @@
    sit in - needs its own visible chrome (the soft white outline), and the
    same background color as the dropdown below it (not merged into one
    element - just matched so the two read as one component when touching).
-   position: relative so the "open" rule below can out-stack .dropdown via
-   z-index (a plain static element would otherwise paint *under* a
-   positioned sibling regardless of DOM order). */
+   This is the standalone *closed* button; once open, a second .hamburger
+   lives inside .dropdown instead (see below) with its own overrides. */
 .hamburger {
-  position: relative;
   padding: 4px 10px;
   border: 1px solid rgba(255, 255, 255, 0.45);
   border-radius: 4px;
@@ -150,26 +148,6 @@
   color: #fff;
 }
 
-/* Same trick as the active document tab overlapping .tabs' bottom border
-   (see .tab.active's margin-bottom: -1px below) - rather than deleting a
-   border segment and hoping the two backgrounds blend where it used to
-   be (they didn't quite; shadows and anti-aliasing left a visible seam),
-   .dropdown keeps its full, continuous border including the top, and the
-   hamburger's own matching background is shifted down 1px to paint
-   directly over the stretch of that border it sits in front of - the
-   border still traces straight across the dropdown's top edge, just
-   detouring up and around the hamburger exactly like it detours around
-   the active tab. No shadow of its own while open either; the combined
-   shape gets its lift from the dropdown's shadow below instead of each
-   box casting one. docMenuWrap's explicit "open" class (not a :has()
-   selector - WebView2's Chromium build doesn't support it) drives this. */
-.docMenuWrap.open .hamburger {
-  border-radius: 4px 4px 0 0;
-  box-shadow: none;
-  margin-bottom: -1px;
-  z-index: 11;
-}
-
 .dropdown {
   position: absolute;
   top: 100%;
@@ -178,7 +156,7 @@
   z-index: 10;
   background: #2a2a2a;
   border: 1px solid rgba(255, 255, 255, 0.45);
-  border-radius: 0 0 8px 8px;
+  border-radius: 8px 0 8px 8px;
   padding: 16px;
   width: 320px;
   max-width: 90vw;
@@ -186,6 +164,27 @@
   flex-direction: column;
   gap: 12px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+/* Once open, the hamburger is rendered as .dropdown's own first child
+   (see VersionMenu) rather than a sibling floating next to it - a child
+   reliably paints over its own parent's border/background under normal
+   stacking rules, with no z-index involved, unlike the previous attempt
+   (a positioned sibling with a higher z-index) which didn't actually
+   stack the way the spec suggests it should have in this WebView2 build.
+   Same border-overlap idea as .tab.active detouring .tabs' border around
+   itself: .dropdown keeps a full, continuous border including the top,
+   and this sits exactly on top of the stretch behind it. top/right are
+   relative to .dropdown's *padding* box, so -1px reaches past that to
+   its actual border edge on each side; translateY(-100%) sticks it up
+   flush above dropdown's top edge without hardcoding a height. */
+.dropdown .hamburger {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  transform: translateY(-100%);
+  border-radius: 4px 4px 0 0;
+  box-shadow: none;
 }
 
 .formatToggle {

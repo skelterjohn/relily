@@ -403,12 +403,21 @@ function DocumentMenu({ path }) {
     return () => document.removeEventListener('mousedown', handlePointerDown)
   }, [open])
 
+  // The hamburger moves *inside* .dropdown once it's open (see VersionMenu)
+  // rather than staying a sibling next to it - a child always paints over
+  // its own parent's border by normal stacking rules, with no z-index
+  // needed, which turned out to be more reliable than trying to out-stack
+  // a positioned sibling by z-index alone (see the border-overlap comment
+  // on .dropdown .hamburger in App.css).
   return (
-    <div className={'docMenuWrap' + (open ? ' open' : '')} ref={ref}>
-      <div className="hamburger" onClick={() => setOpen((v) => !v)} title="Document settings">
-        ☰
-      </div>
-      {open && <VersionMenu filePath={path} />}
+    <div className="docMenuWrap" ref={ref}>
+      {open ? (
+        <VersionMenu filePath={path} onToggle={() => setOpen(false)} />
+      ) : (
+        <div className="hamburger" onClick={() => setOpen(true)} title="Document settings">
+          ☰
+        </div>
+      )}
     </div>
   )
 }
@@ -505,7 +514,7 @@ function FormatToggle({ filePath }) {
   )
 }
 
-function VersionMenu({ filePath }) {
+function VersionMenu({ filePath, onToggle }) {
   const [versions, setVersions] = useState([])
   const [active, setActive] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -582,6 +591,9 @@ function VersionMenu({ filePath }) {
 
   return (
     <div className="dropdown">
+      <div className="hamburger" onClick={onToggle} title="Document settings">
+        ☰
+      </div>
       <FormatToggle filePath={filePath} />
       {/* A select-style chooser, but not a native <select>: a native one's
           OS-rendered option popup can emit a mousedown that the
