@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 
-	"github.com/wailsapp/wails/v2/pkg/menu"
-	"github.com/wailsapp/wails/v2/pkg/menu/keys"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -47,27 +45,4 @@ func (a *App) SelectLilypondBinary() (string, error) {
 			{DisplayName: "All files (*.*)", Pattern: "*.*"},
 		},
 	})
-}
-
-// Menu builds the native "File" menu. Each item just emits a runtime event
-// rather than implementing the action itself - "Open..." and "Close" need
-// to run the *exact* same logic the + button and a tab's × already do
-// (native dialog, POST /api/open; POST /api/close against whichever file
-// is focused), and that logic only exists in the frontend, which is also
-// the only place that knows which tab is currently focused. The frontend
-// listens for these via window.runtime.EventsOn (see App.jsx).
-func (a *App) Menu() *menu.Menu {
-	appMenu := menu.NewMenu()
-	fileMenu := appMenu.AddSubmenu("File")
-	fileMenu.AddText("Open...", keys.CmdOrCtrl("o"), func(_ *menu.CallbackData) {
-		runtime.EventsEmit(a.ctx, "menu:open")
-	})
-	fileMenu.AddText("Close", keys.CmdOrCtrl("w"), func(_ *menu.CallbackData) {
-		runtime.EventsEmit(a.ctx, "menu:close")
-	})
-	fileMenu.AddSeparator()
-	fileMenu.AddText("Defaults...", nil, func(_ *menu.CallbackData) {
-		runtime.EventsEmit(a.ctx, "menu:defaults")
-	})
-	return appMenu
 }

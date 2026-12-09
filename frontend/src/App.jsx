@@ -10,7 +10,6 @@ export default function App() {
   const [defaultsOpen, setDefaultsOpen] = useState(false)
   const requestedRef = useRef(new Set())
   const buildingRef = useRef(new Set()) // paths that were building as of the last poll
-  const currentRef = useRef(null) // mirrors `current`, for the native-menu event handlers below (set up once, so they'd otherwise close over a stale value)
 
   const buildingPaths = useMemo(
     () => new Set(files.filter((f) => f.building).map((f) => f.path)),
@@ -136,28 +135,6 @@ export default function App() {
     }
   }
 
-  useEffect(() => {
-    currentRef.current = current
-  }, [current])
-
-  // The native "File" menu (see app.go's Menu()) can't run this logic
-  // itself - "Open..." needs the same native-dialog-then-POST flow as the
-  // + button, "Close" needs whichever file is currently focused, and only
-  // the frontend knows either of those. Each item just emits an event
-  // (window.runtime comes from the Wails webview itself, not the
-  // window.go bindings used elsewhere - absent in a plain browser tab, so
-  // these are all optional-chained and simply never fire there).
-  useEffect(() => {
-    const offOpen = window.runtime?.EventsOn('menu:open', pickFile)
-    const offClose = window.runtime?.EventsOn('menu:close', () => closePath(currentRef.current))
-    const offDefaults = window.runtime?.EventsOn('menu:defaults', () => setDefaultsOpen(true))
-    return () => {
-      offOpen?.()
-      offClose?.()
-      offDefaults?.()
-    }
-  }, [])
-
   function onDragOver(e) {
     e.preventDefault()
   }
@@ -205,6 +182,11 @@ export default function App() {
         <div className="tabAdd" onClick={pickFile} title="Open a file">
           +
         </div>
+        <FileMenu
+          onOpen={pickFile}
+          onClose={() => closePath(current)}
+          onDefaults={() => setDefaultsOpen(true)}
+        />
       </div>
       {files.map((f) => (
         <ScorePanel
@@ -227,6 +209,52 @@ export default function App() {
       )}
       {logPath !== null && <LogModal path={logPath} onClose={() => setLogPath(null)} />}
       {defaultsOpen && <DefaultsModal onClose={() => setDefaultsOpen(false)} />}
+    </div>
+  )
+}
+
+// A plain in-app dropdown rather than a native OS menu - a native Windows
+// menu bar renders in its own OS-chrome strip below the title bar, which
+// looked and sat wrong next to this app's own dark-themed header right
+// below it. Same three actions (Open.../Close/Defaults...), just as a
+// button living in that header instead, styled to match the rest of it.
+function FileMenu({ onOpen, onClose, onDefaults }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+
+  useEffect(() => {
+    if (!open) return
+    function handlePointerDown(e) {
+      if (ref.current && !ref.current.contains(e.target)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => document.removeEventListener('mousedown', handlePointerDown)
+  }, [open])
+
+  function pick(fn) {
+    setOpen(false)
+    fn()
+  }
+
+  return (
+    <div className="fileMenuWrap" ref={ref}>
+      <div className="fileMenuButton" onClick={() => setOpen((v) => !v)}>
+        File
+      </div>
+      {open && (
+        <div className="versionList fileMenuList">
+          <div className="versionOption" onClick={() => pick(onOpen)}>
+            Open...
+          </div>
+          <div className="versionOption" onClick={() => pick(onClose)}>
+            Close
+          </div>
+          <div className="fileMenuDivider" />
+          <div className="versionOption" onClick={() => pick(onDefaults)}>
+            Defaults...
+          </div>
+        </div>
+      )}
     </div>
   )
 }

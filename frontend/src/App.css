@@ -103,6 +103,33 @@
   background: #5a5a5a;
 }
 
+.fileMenuWrap {
+  position: relative;
+  margin-left: auto;
+  align-self: center;
+}
+
+.fileMenuButton {
+  padding: 6px 14px;
+  border-radius: 4px 4px 0 0;
+  cursor: pointer;
+  background: #3a3a3a;
+  color: #ccc;
+}
+
+.fileMenuButton:hover {
+  background: #5a5a5a;
+}
+
+.fileMenuList {
+  width: 160px;
+}
+
+.fileMenuDivider {
+  border-top: 1px solid #444;
+  margin: 4px 0;
+}
+
 /* Wraps each document's viewer/error content plus its DocumentMenu overlay.
    position: relative here (not on the scrolling .viewer/.pdfViewer/
    .buildError itself) is what lets the hamburger stay fixed in the corner
