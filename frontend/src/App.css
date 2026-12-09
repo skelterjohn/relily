@@ -185,6 +185,21 @@
   flex-direction: column;
 }
 
+/* An invisible full-viewport click-catcher, rendered alongside an open
+   FileMenu or DocumentMenu dropdown - clicking anywhere outside the menu
+   itself lands here and closes it. Same idea as .modalOverlay, just
+   transparent; a document-level "mousedown outside this ref" listener
+   (tried first) didn't reliably dismiss either menu. z-index: 0 only
+   needs to clear auto/unpositioned content - every dropdown this sits
+   behind (.versionList: 1, .dropdown: 10, .docMenuWrap: 5) already sets
+   its own higher value, so clicks on the menu itself still reach it
+   first. */
+.menuScrim {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+
 .docMenuWrap {
   position: absolute;
   top: 8px;

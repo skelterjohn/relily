@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	goruntime "runtime"
 
+	"github.com/wailsapp/wails/v2/pkg/menu"
+	"github.com/wailsapp/wails/v2/pkg/menu/keys"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -45,4 +48,45 @@ func (a *App) SelectLilypondBinary() (string, error) {
 			{DisplayName: "All files (*.*)", Pattern: "*.*"},
 		},
 	})
+}
+
+// Platform reports the OS the frontend is running on, so it can decide
+// whether to draw its own full-width menubar (Windows/Linux - see
+// main.go: Frameless there, since those platforms have no menu bar
+// outside the window otherwise) or defer to the native one (macOS, where
+// the menu bar is a system-level fixture independent of any window, and
+// going frameless would just be throwing away the real title bar for no
+// reason).
+func (a *App) Platform() string {
+	return goruntime.GOOS
+}
+
+// Menu builds the native "File" menu, used only on macOS (see main.go) -
+// Windows/Linux get an in-app dropdown instead (see App.jsx's FileMenu),
+// since a native menu there renders in its own OS-chrome strip that looked
+// out of place next to this app's dark theme. Each item just emits a
+// runtime event rather than implementing the action itself - "Open..."
+// and "Close" need to run the *exact* same logic the in-app + button and
+// a tab's x already do (native dialog, POST /api/open; POST /api/close
+// against whichever file is focused), and that logic only exists in the
+// frontend, which is also the only place that knows which tab is
+// currently focused. The frontend listens for these via
+// window.runtime.EventsOn (see App.jsx) regardless of platform - inert
+// without a native menu to ever emit them.
+func (a *App) Menu() *menu.Menu {
+	appMenu := menu.NewMenu()
+	appMenu.Append(menu.AppMenu())
+	fileMenu := appMenu.AddSubmenu("File")
+	fileMenu.AddText("Open...", keys.CmdOrCtrl("o"), func(_ *menu.CallbackData) {
+		runtime.EventsEmit(a.ctx, "menu:open")
+	})
+	fileMenu.AddText("Close", keys.CmdOrCtrl("w"), func(_ *menu.CallbackData) {
+		runtime.EventsEmit(a.ctx, "menu:close")
+	})
+	fileMenu.AddSeparator()
+	fileMenu.AddText("Defaults...", nil, func(_ *menu.CallbackData) {
+		runtime.EventsEmit(a.ctx, "menu:defaults")
+	})
+	appMenu.Append(menu.EditMenu())
+	return appMenu
 }

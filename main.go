@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"runtime"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -22,27 +23,39 @@ func main() {
 	mux := setupApp()
 
 	app := NewApp()
-	err := wails.Run(&options.App{
+	appOptions := &options.App{
 		Title:  "relily",
 		Width:  1100,
 		Height: 850,
 		AssetServer: &assetserver.Options{
 			Handler: mux,
 		},
-		// No native title bar - the frontend draws its own full-width
-		// menubar instead (see App.jsx's .menubar), which doubles as the
-		// drag handle via the CSSDragProperty/CSSDragValue below (their
-		// values here are also Wails' own defaults - spelled out so this
-		// doesn't silently break if that ever changes upstream).
-		Frameless:       true,
-		CSSDragProperty: "--wails-draggable",
-		CSSDragValue:    "drag",
-		OnStartup:       app.startup,
+		OnStartup: app.startup,
 		Bind: []interface{}{
 			app,
 		},
-	})
-	if err != nil {
+	}
+
+	// macOS's menu bar is a system-level fixture outside any window -
+	// going frameless there would just throw away a real, properly-placed
+	// title bar for no reason, so it gets the native menu (app.Menu())
+	// instead. Windows/Linux have no menu bar unless a window supplies
+	// one, and a native one there rendered in its own OS-chrome strip
+	// that looked out of place next to this app's dark theme - so there,
+	// no title bar at all; the frontend draws its own full-width menubar
+	// instead (see App.jsx's .menubar), which doubles as the drag handle
+	// via CSSDragProperty/CSSDragValue (values given explicitly here even
+	// though they're also Wails' own defaults, so this doesn't silently
+	// break if that ever changes upstream).
+	if runtime.GOOS == "darwin" {
+		appOptions.Menu = app.Menu()
+	} else {
+		appOptions.Frameless = true
+		appOptions.CSSDragProperty = "--wails-draggable"
+		appOptions.CSSDragValue = "drag"
+	}
+
+	if err := wails.Run(appOptions); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -8,8 +8,10 @@ export default function App() {
   const [modalPath, setModalPath] = useState(null) // null = closed, string (possibly '') = open
   const [logPath, setLogPath] = useState(null) // path whose terminal-output modal is open, or null
   const [defaultsOpen, setDefaultsOpen] = useState(false)
+  const [nativeMenu, setNativeMenu] = useState(false) // true on macOS - see Platform() below
   const requestedRef = useRef(new Set())
   const buildingRef = useRef(new Set()) // paths that were building as of the last poll
+  const currentRef = useRef(null) // mirrors `current`, for the native-menu event handlers below (set up once, so they'd otherwise close over a stale value)
 
   const buildingPaths = useMemo(
     () => new Set(files.filter((f) => f.building).map((f) => f.path)),
@@ -135,6 +137,38 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    currentRef.current = current
+  }, [current])
+
+  // macOS gets the real native menu bar (see app.go's Menu(), wired up
+  // only there in main.go) instead of this app's own full-width
+  // .menubar/FileMenu - its menu bar is a system-level fixture outside
+  // any window, so going frameless and drawing our own would just be
+  // throwing away a correctly-placed title bar for no reason.
+  useEffect(() => {
+    window.go?.main?.App?.Platform().then((p) => setNativeMenu(p === 'darwin'))
+  }, [])
+
+  // The native menu (macOS only - see above) can't run this logic itself:
+  // "Open..." needs the same native-dialog-then-POST flow as the + button,
+  // "Close" needs whichever file is currently focused, and only the
+  // frontend knows either of those. Harmlessly registered on every
+  // platform - window.runtime is absent in a plain browser tab, and
+  // nothing ever emits these events where there's no native menu to begin
+  // with (Windows/Linux use the in-app FileMenu directly instead, with no
+  // event indirection needed since it's already in the same React tree).
+  useEffect(() => {
+    const offOpen = window.runtime?.EventsOn('menu:open', pickFile)
+    const offClose = window.runtime?.EventsOn('menu:close', () => closePath(currentRef.current))
+    const offDefaults = window.runtime?.EventsOn('menu:defaults', () => setDefaultsOpen(true))
+    return () => {
+      offOpen?.()
+      offClose?.()
+      offDefaults?.()
+    }
+  }, [])
+
   function onDragOver(e) {
     e.preventDefault()
   }
@@ -156,37 +190,41 @@ export default function App() {
 
   return (
     <div className="app" onDragOver={onDragOver} onDrop={onDrop}>
-      {/* Replaces the native title bar (see main.go's Frameless: true) -
-          most of this row is a drag handle (the --wails-draggable: drag
-          CSS custom property, Wails' own default), so dragging it moves
-          the window same as a real title bar would; double-click
-          maximizes/restores, also matching a real one. */}
-      <div className="menubar" onDoubleClick={() => window.runtime?.WindowToggleMaximise()}>
-        <FileMenu
-          onOpen={pickFile}
-          onClose={() => closePath(current)}
-          onDefaults={() => setDefaultsOpen(true)}
-        />
-        <div className="windowControls">
-          <div
-            className="winBtn"
-            onClick={() => window.runtime?.WindowMinimise()}
-            title="Minimize"
-          >
-            &#x2013;
-          </div>
-          <div
-            className="winBtn"
-            onClick={() => window.runtime?.WindowToggleMaximise()}
-            title="Maximize"
-          >
-            &#x25a1;
-          </div>
-          <div className="winBtn winBtnClose" onClick={() => window.runtime?.Quit()} title="Close">
-            &#x2715;
+      {/* Replaces the native title bar (see main.go's Frameless: true,
+          only on non-macOS - macOS keeps its real title bar plus the
+          native menu, see the nativeMenu check above). Most of this row
+          is a drag handle (the --wails-draggable: drag CSS custom
+          property, Wails' own default), so dragging it moves the window
+          same as a real title bar would; double-click maximizes/restores,
+          also matching a real one. */}
+      {!nativeMenu && (
+        <div className="menubar" onDoubleClick={() => window.runtime?.WindowToggleMaximise()}>
+          <FileMenu
+            onOpen={pickFile}
+            onClose={() => closePath(current)}
+            onDefaults={() => setDefaultsOpen(true)}
+          />
+          <div className="windowControls">
+            <div
+              className="winBtn"
+              onClick={() => window.runtime?.WindowMinimise()}
+              title="Minimize"
+            >
+              &#x2013;
+            </div>
+            <div
+              className="winBtn"
+              onClick={() => window.runtime?.WindowToggleMaximise()}
+              title="Maximize"
+            >
+              &#x25a1;
+            </div>
+            <div className="winBtn winBtnClose" onClick={() => window.runtime?.Quit()} title="Close">
+              &#x2715;
+            </div>
           </div>
         </div>
-      </div>
+      )}
       <div className="tabs">
         {files.map((f) => (
           <div
@@ -246,16 +284,6 @@ export default function App() {
 // button living in that header instead, styled to match the rest of it.
 function FileMenu({ onOpen, onClose, onDefaults }) {
   const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-
-  useEffect(() => {
-    if (!open) return
-    function handlePointerDown(e) {
-      if (ref.current && !ref.current.contains(e.target)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handlePointerDown)
-    return () => document.removeEventListener('mousedown', handlePointerDown)
-  }, [open])
 
   function pick(fn) {
     setOpen(false)
@@ -263,23 +291,32 @@ function FileMenu({ onOpen, onClose, onDefaults }) {
   }
 
   return (
-    <div className="fileMenuWrap" ref={ref}>
+    <div className="fileMenuWrap">
       <div className="fileMenuButton" onClick={() => setOpen((v) => !v)}>
         File
       </div>
       {open && (
-        <div className="versionList fileMenuList">
-          <div className="versionOption" onClick={() => pick(onOpen)}>
-            Open...
+        <>
+          {/* Same invisible-overlay-catches-the-outside-click approach as
+              the modals (.modalOverlay) - a document-level "mousedown
+              outside this ref" listener turned out not to reliably fire
+              here (reported: neither this menu nor the per-document one
+              dismissed on an outside click), where the overlay click
+              handler the modals already use does. */}
+          <div className="menuScrim" onClick={() => setOpen(false)} />
+          <div className="versionList fileMenuList">
+            <div className="versionOption" onClick={() => pick(onOpen)}>
+              Open...
+            </div>
+            <div className="versionOption" onClick={() => pick(onClose)}>
+              Close
+            </div>
+            <div className="fileMenuDivider" />
+            <div className="versionOption" onClick={() => pick(onDefaults)}>
+              Defaults...
+            </div>
           </div>
-          <div className="versionOption" onClick={() => pick(onClose)}>
-            Close
-          </div>
-          <div className="fileMenuDivider" />
-          <div className="versionOption" onClick={() => pick(onDefaults)}>
-            Defaults...
-          </div>
-        </div>
+        </>
       )}
     </div>
   )
@@ -473,19 +510,6 @@ function ScorePanel({ path, active, error, pages, building, format, rev }) {
 // content) rather than in the app's header.
 function DocumentMenu({ path }) {
   const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-
-  // Same outside-click-to-close approach as the old global menu, just
-  // scoped to this one document's own ref/state instead of a single
-  // app-wide one.
-  useEffect(() => {
-    if (!open) return
-    function handlePointerDown(e) {
-      if (ref.current && !ref.current.contains(e.target)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handlePointerDown)
-    return () => document.removeEventListener('mousedown', handlePointerDown)
-  }, [open])
 
   // This standalone hamburger stays mounted (just hidden, not removed)
   // even while open - .dropdown is position: absolute, so it doesn't
@@ -498,7 +522,7 @@ function DocumentMenu({ path }) {
   // second one living inside .dropdown itself (see VersionMenu) for the
   // border-overlap trick; this one just holds the layout's shape.
   return (
-    <div className="docMenuWrap" ref={ref}>
+    <div className="docMenuWrap">
       <div
         className="hamburger"
         style={open ? { visibility: 'hidden' } : undefined}
@@ -507,7 +531,17 @@ function DocumentMenu({ path }) {
       >
         ☰
       </div>
-      {open && <VersionMenu filePath={path} onToggle={() => setOpen(false)} />}
+      {open && (
+        <>
+          {/* Same invisible-overlay approach as the modals (.modalOverlay)
+              and FileMenu - a document-level "mousedown outside this ref"
+              listener turned out not to reliably dismiss this menu on an
+              outside click, where the overlay click handler already in
+              use elsewhere does. */}
+          <div className="menuScrim" onClick={() => setOpen(false)} />
+          <VersionMenu filePath={path} onToggle={() => setOpen(false)} />
+        </>
+      )}
     </div>
   )
 }
