@@ -96,5 +96,21 @@ func (a *App) Menu() *menu.Menu {
 		runtime.EventsEmit(a.ctx, "menu:defaults")
 	})
 	appMenu.Append(menu.EditMenu())
+
+	// GitHub/"Report an issue..." open directly here since they don't touch
+	// any frontend state (see App.jsx's HelpMenu, which does the same thing
+	// on Windows/Linux) - only "About relily..." needs the event-emit
+	// indirection, since that modal lives in React state.
+	helpMenu := appMenu.AddSubmenu("Help")
+	helpMenu.AddText("GitHub", nil, func(_ *menu.CallbackData) {
+		runtime.BrowserOpenURL(a.ctx, "https://github.com/skelterjohn/relily")
+	})
+	helpMenu.AddText("Report an issue...", nil, func(_ *menu.CallbackData) {
+		runtime.BrowserOpenURL(a.ctx, "https://github.com/skelterjohn/relily/issues")
+	})
+	helpMenu.AddSeparator()
+	helpMenu.AddText("About relily...", nil, func(_ *menu.CallbackData) {
+		runtime.EventsEmit(a.ctx, "menu:about")
+	})
 	return appMenu
 }

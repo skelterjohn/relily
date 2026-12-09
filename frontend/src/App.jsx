@@ -8,6 +8,7 @@ export default function App() {
   const [modalPath, setModalPath] = useState(null) // null = closed, string (possibly '') = open
   const [logPath, setLogPath] = useState(null) // path whose terminal-output modal is open, or null
   const [defaultsOpen, setDefaultsOpen] = useState(false)
+  const [aboutOpen, setAboutOpen] = useState(false)
   const [nativeMenu, setNativeMenu] = useState(false) // true on macOS - see Platform() below
   const requestedRef = useRef(new Set())
   const buildingRef = useRef(new Set()) // paths that were building as of the last poll
@@ -176,10 +177,12 @@ export default function App() {
     const offOpen = window.runtime?.EventsOn('menu:open', pickFile)
     const offClose = window.runtime?.EventsOn('menu:close', () => closePath(currentRef.current))
     const offDefaults = window.runtime?.EventsOn('menu:defaults', () => setDefaultsOpen(true))
+    const offAbout = window.runtime?.EventsOn('menu:about', () => setAboutOpen(true))
     return () => {
       offOpen?.()
       offClose?.()
       offDefaults?.()
+      offAbout?.()
     }
   }, [])
 
@@ -219,6 +222,7 @@ export default function App() {
             onClose={() => closePath(current)}
             onDefaults={() => setDefaultsOpen(true)}
           />
+          <HelpMenu onAbout={() => setAboutOpen(true)} />
           {/* Centered independently of the (unequal-width) logo/File group
               on the left and window controls on the right - a real title
               bar centers its title the same way, which this replaces (see
@@ -294,6 +298,7 @@ export default function App() {
       )}
       {logPath !== null && <LogModal path={logPath} onClose={() => setLogPath(null)} />}
       {defaultsOpen && <DefaultsModal onClose={() => setDefaultsOpen(false)} />}
+      {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
     </div>
   )
 }
@@ -335,6 +340,57 @@ function FileMenu({ onOpen, onClose, onDefaults }) {
             <div className="fileMenuDivider" />
             <div className="versionOption" onClick={() => pick(onDefaults)}>
               Defaults...
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+// Same in-app-dropdown-instead-of-native-menu reasoning as FileMenu, right
+// next to it. GitHub/"Report an issue..." just hand off to the OS browser
+// (window.runtime.BrowserOpenURL) - nothing here depends on this file's
+// own state the way Open/Close do, so there's no need to thread those
+// through a callback prop the way onOpen/onClose are. "About relily..."
+// opens a modal, which does live in this file's state (see AboutModal),
+// so that one's still a callback prop like FileMenu's onDefaults.
+function HelpMenu({ onAbout }) {
+  const [open, setOpen] = useState(false)
+
+  function pick(fn) {
+    setOpen(false)
+    fn()
+  }
+
+  function go(url) {
+    pick(() => window.runtime?.BrowserOpenURL(url))
+  }
+
+  return (
+    <div className="fileMenuWrap">
+      <div className="fileMenuButton" onClick={() => setOpen((v) => !v)}>
+        Help
+      </div>
+      {open && (
+        <>
+          <div className="menuScrim" onClick={() => setOpen(false)} />
+          <div className="versionList fileMenuList">
+            <div
+              className="versionOption"
+              onClick={() => go('https://github.com/skelterjohn/relily')}
+            >
+              GitHub
+            </div>
+            <div
+              className="versionOption"
+              onClick={() => go('https://github.com/skelterjohn/relily/issues')}
+            >
+              Report an issue...
+            </div>
+            <div className="fileMenuDivider" />
+            <div className="versionOption" onClick={() => pick(onAbout)}>
+              About relily...
             </div>
           </div>
         </>
@@ -940,6 +996,32 @@ function DefaultsModal({ onClose }) {
           <button type="button" onClick={applyToAll}>
             Apply to all open files
           </button>
+          <button type="button" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// Opened from "Help > About relily..." (HelpMenu, or the native menu on
+// macOS - see app.go's Menu() and the menu:about listener in App).
+function AboutModal({ onClose }) {
+  return (
+    <div className="modalOverlay" onClick={onClose}>
+      <div className="modal aboutModal" onClick={(e) => e.stopPropagation()}>
+        <div className="modalTitle">
+          <img className="aboutLogo" src="/logo.svg" alt="" />
+          relily
+        </div>
+        <p>
+          A fast feedback loop for editing LilyPond files: watch one or more .ly files, rebuild
+          on change, and live-refresh the sheet music. Not an editor - edit with whatever tool
+          you want, and relily just handles the render-and-refresh loop so you don't have to
+          switch windows to see the result.
+        </p>
+        <div className="modalActions">
           <button type="button" onClick={onClose}>
             Close
           </button>
