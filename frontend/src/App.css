@@ -167,8 +167,18 @@
 
 .fileMenuList {
   width: 160px;
-  /* .versionList's own z-index (1) isn't enough here - see .menuScrim's
-     comment for why this specific menu needs to clear more than that. */
+}
+
+/* .versionList's own z-index (1) isn't enough here - see .menuScrim's
+   comment for why this specific menu needs to clear more than that.
+   Needs the compound selector (not a bare .fileMenuList rule) to win on
+   specificity rather than source order - a bare .fileMenuList rule placed
+   earlier in the file than .versionList's own z-index:1 was silently
+   losing to it, since both are single-class selectors and the later
+   declaration wins a tie. That left this dropdown's items sitting below
+   .menuScrim, so every click was actually landing on the scrim underneath
+   and just closing the menu instead of reaching the item. */
+.versionList.fileMenuList {
   z-index: 8;
 }
 
