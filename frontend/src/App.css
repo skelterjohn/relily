@@ -436,12 +436,18 @@
   overflow: hidden;
 }
 
+/* Matches #root's dark background instead of white, so the area around
+   the page reads the same as the SVG viewer's dark padding rather than a
+   bright white rectangle. Note: Chromium's built-in PDF viewer paints its
+   own letterboxing color for any space the page doesn't fill (e.g. while
+   zoomed out) - this background only covers the iframe itself, not that
+   plugin-internal area, which there's no supported way to restyle. */
 .pdfFrame {
   display: block;
   width: 100%;
   height: 100%;
   border: none;
-  background: white;
+  background: #1e1e1e;
 }
 
 .page + .page {
