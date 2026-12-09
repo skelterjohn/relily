@@ -103,22 +103,41 @@
   background: #5a5a5a;
 }
 
-.hamburgerWrap {
+/* Wraps each document's viewer/error content plus its DocumentMenu overlay.
+   position: relative here (not on the scrolling .viewer/.pdfViewer/
+   .buildError itself) is what lets the hamburger stay fixed in the corner
+   instead of scrolling away with the content - it's absolutely positioned
+   against this non-scrolling box, one level removed from the scrolling one. */
+.panelWrap {
   position: relative;
-  margin-left: auto;
-  align-self: center;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
+.docMenuWrap {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 5;
+}
+
+/* Floats over sheet music or a PDF page, not the dark header it used to
+   sit in - needs its own visible chrome rather than relying on a dark
+   background behind it for contrast. */
 .hamburger {
-  padding: 4px 12px;
+  padding: 4px 10px;
   border-radius: 4px;
   cursor: pointer;
-  color: #ccc;
   font-size: 16px;
+  background: rgba(30, 30, 30, 0.7);
+  color: #eee;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
 .hamburger:hover {
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(30, 30, 30, 0.9);
   color: #fff;
 }
 

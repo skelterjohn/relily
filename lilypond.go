@@ -25,58 +25,86 @@ import (
 type score struct {
 	buildMu sync.Mutex
 
-	mu       sync.Mutex
-	path     string // absolute path to the .ly file
-	dir      string
-	base     string // filename without extension
-	pages    []string
-	lastErr  string
-	building bool
-	cmd      string        // the exact command line run for the current/most recent build (see build), shown above the log in the frontend's modal
-	log      []byte        // lilypond's stdout+stderr, growing live during a build (see liveLogWriter)
-	buildAt  time.Time     // when the in-progress (or most recent) build started
-	buildFor time.Duration // wall time of the most recently *finished* build; meaningless while building
-	includes []string      // absolute paths this score \includes, transitively (see includes.go)
-	format   string        // "svg" or "pdf" - whichever this score was *last built* with, which can briefly lag the global setting while a switch is rebuilding
-	pdfPath  string        // set when format == "pdf" and the build succeeded; empty otherwise
-	rev      int           // incremented after every build attempt, so the frontend can tell a finished rebuild from a no-op poll without comparing content
+	mu         sync.Mutex
+	path       string // absolute path to the .ly file
+	dir        string
+	base       string // filename without extension
+	pages      []string
+	lastErr    string
+	building   bool
+	cmd        string        // the exact command line run for the current/most recent build (see build), shown above the log in the frontend's modal
+	log        []byte        // lilypond's stdout+stderr, growing live during a build (see liveLogWriter)
+	buildAt    time.Time     // when the in-progress (or most recent) build started
+	buildFor   time.Duration // wall time of the most recently *finished* build; meaningless while building
+	includes   []string      // absolute paths this score \includes, transitively (see includes.go)
+	lily       string        // path to the lilypond binary THIS file builds with - per-document, not global (see setLily)
+	wantFormat string        // "svg" or "pdf" - the format THIS file's next build should use (see setWantFormat); may briefly lag what's actually on screen while a switch is rebuilding
+	format     string        // "svg" or "pdf" - whichever format this score was *last built* with; what the frontend actually renders by (see fileInfo.Format), kept distinct from wantFormat so a switch doesn't flip the viewer to a format with no output yet
+	pdfPath    string        // set when format == "pdf" and the build succeeded; empty otherwise
+	rev        int           // incremented after every build attempt, so the frontend can tell a finished rebuild from a no-op poll without comparing content
+}
+
+// setLily changes which lilypond binary this one file builds with. Unlike
+// format (see setWantFormat), there's no rendering-mode implication to a
+// switch, so there's no need to defer what's reported until a rebuild
+// actually finishes - the frontend's per-document menu can just show the
+// selection immediately.
+func (s *score) setLily(path string) {
+	s.mu.Lock()
+	s.lily = path
+	s.mu.Unlock()
+}
+
+func (s *score) lilyValue() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lily
+}
+
+// setWantFormat changes the format this file's *next* build will use.
+// Doesn't rebuild anything itself - see server.switchFormatAndRebuild.
+func (s *score) setWantFormat(format string) {
+	s.mu.Lock()
+	s.wantFormat = format
+	s.mu.Unlock()
+}
+
+func (s *score) wantFormatValue() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wantFormat
 }
 
 // scoreSet is the live set of watched files. It starts from the command-line
 // arguments but can grow and shrink at runtime via open()/close(), called
-// from the /api/open and /api/close handlers. The lilypond binary it builds
-// with can also change at runtime, via setLily() (the /api/lilypond/active
-// handler) - e.g. a score written against an older version's syntax may
-// need a specific install, not whichever one happened to be picked at
-// startup.
+// from the /api/open and /api/close handlers. defaultLily/defaultFormat seed
+// a newly-opened file's own settings (see open) - LilyPond version and
+// output format are per-document from there on (see score.lily,
+// score.wantFormat), not shared across every open file.
 type scoreSet struct {
-	mu        sync.RWMutex
-	lily      string
-	format    string // "svg" or "pdf" - the output format new builds use (see setFormat)
-	scores    map[string]*score
-	order     []string           // display/open order
-	watchHook func(string) error // set by main() once the watcher exists; lets build() start watching a newly-discovered \include's directory
+	mu            sync.RWMutex
+	defaultLily   string
+	defaultFormat string
+	scores        map[string]*score
+	order         []string           // display/open order
+	watchHook     func(string) error // set by main() once the watcher exists; lets build() start watching a newly-discovered \include's directory
 }
 
-func newScoreSet(lily, format string, paths []string) *scoreSet {
-	ss := &scoreSet{lily: lily, format: format, scores: map[string]*score{}}
+func newScoreSet(defaultLily, defaultFormat string, paths []string) *scoreSet {
+	ss := &scoreSet{defaultLily: defaultLily, defaultFormat: defaultFormat, scores: map[string]*score{}}
 	for _, p := range paths {
 		ss.open(p)
 	}
 	return ss
 }
 
-func (ss *scoreSet) setLily(path string) {
+// setDefaults changes what a *newly-opened* file's settings start from.
+// Existing open files are untouched - see server.switchVersionAndRebuild /
+// switchFormatAndRebuild, which apply to one already-open file at a time.
+func (ss *scoreSet) setDefaults(lily, format string) {
 	ss.mu.Lock()
-	ss.lily = path
-	ss.mu.Unlock()
-}
-
-// setFormat changes the output format new builds use ("svg" or "pdf").
-// Doesn't rebuild anything itself - see server.switchFormatAndRebuild.
-func (ss *scoreSet) setFormat(format string) {
-	ss.mu.Lock()
-	ss.format = format
+	ss.defaultLily = lily
+	ss.defaultFormat = format
 	ss.mu.Unlock()
 }
 
@@ -128,7 +156,13 @@ func (ss *scoreSet) open(path string) bool {
 	}
 	dir := filepath.Dir(path)
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	ss.scores[path] = &score{path: path, dir: dir, base: base}
+	ss.scores[path] = &score{
+		path:       path,
+		dir:        dir,
+		base:       base,
+		lily:       ss.defaultLily,
+		wantFormat: ss.defaultFormat,
+	}
 	ss.order = append(ss.order, path)
 	snapshot := append([]string(nil), ss.order...)
 	ss.mu.Unlock()
@@ -205,10 +239,10 @@ func (ss *scoreSet) build(path string) {
 	if !ok {
 		return
 	}
-	ss.mu.RLock()
-	lily := ss.lily
-	format := ss.format
-	ss.mu.RUnlock()
+	s.mu.Lock()
+	lily := s.lily
+	format := s.wantFormat
+	s.mu.Unlock()
 
 	// buildMu serializes concurrent build() calls for this score (e.g. a
 	// watcher-triggered rebuild landing at the same moment as a version

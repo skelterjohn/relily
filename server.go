@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -241,24 +240,34 @@ func (s *server) handleClose(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// switchFormatAndRebuild switches the output format new builds use, rebuilds
-// every open file with it, and only then persists the choice - mirroring
-// switchVersionAndRebuild below, for the same reason: the frontend polls
-// /api/format and shows the requested format as merely pending until this
-// finishes, rather than claiming it's active while open documents still
-// reflect the previous format.
-func (s *server) switchFormatAndRebuild(format string) {
-	s.scores.setFormat(format)
-	s.rebuildAll()
+// switchFormatAndRebuild switches the output format *one* file builds with
+// and rebuilds just that file - mirroring switchVersionAndRebuild below.
+// Also updates the shared default (see versionConfig.setFormat) so the
+// *next* newly-opened file starts from whatever was most recently chosen,
+// without affecting any other already-open file's own setting.
+func (s *server) switchFormatAndRebuild(file, format string) {
+	sc, ok := s.scores.get(file)
+	if !ok {
+		return
+	}
+	sc.setWantFormat(format)
+	s.scores.build(file)
 	if err := s.versions.setFormat(format); err != nil {
-		log.Printf("saving output format: %v", err)
+		log.Printf("saving default output format: %v", err)
 	}
 }
 
+// handleFormat is per-document: GET ?file=... reports that file's current
+// format (settings are per-document, not global - see lilypond.go), POST
+// {file, format} switches it.
 func (s *server) handleFormat(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
+		format := "svg"
+		if sc, ok := s.scores.get(r.URL.Query().Get("file")); ok {
+			format = sc.wantFormatValue()
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"format": s.versions.formatValue()})
+		json.NewEncoder(w).Encode(map[string]string{"format": format})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -266,59 +275,52 @@ func (s *server) handleFormat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		File   string `json:"file"`
 		Format string `json:"format"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Format != "svg" && req.Format != "pdf") {
-		http.Error(w, "format must be \"svg\" or \"pdf\"", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.File == "" || (req.Format != "svg" && req.Format != "pdf") {
+		http.Error(w, "need a file and a format of \"svg\" or \"pdf\"", http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-	go s.switchFormatAndRebuild(req.Format)
+	go s.switchFormatAndRebuild(req.File, req.Format)
 }
 
 type lilypondListResponse struct {
 	Versions []lilypondVersion `json:"versions"`
-	Active   string            `json:"active"`
+	Active   string            `json:"active"` // this file's current lilypond binary - per-document, not global
 }
 
+// handleLilypondList is per-document: the known-installs list is shared,
+// but which one is "active" is whatever file the ?file= query names.
 func (s *server) handleLilypondList(w http.ResponseWriter, r *http.Request) {
+	active := ""
+	if sc, ok := s.scores.get(r.URL.Query().Get("file")); ok {
+		active = sc.lilyValue()
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(lilypondListResponse{
 		Versions: s.versions.list(),
-		Active:   s.versions.activePath(),
+		Active:   active,
 	})
 }
 
-// rebuildAll rebuilds every open file concurrently - run in the background
-// after switching versions, so a rebuild that takes several seconds (easily
-// true for a multi-page score) doesn't leave the triggering request
-// hanging. Concurrent, not sequential: a slow file would otherwise block
-// every other open file from even starting its rebuild until its turn came
-// up, which looked indistinguishable from the version switch not having
-// taken effect at all.
-func (s *server) rebuildAll() {
-	var wg sync.WaitGroup
-	for _, p := range s.scores.list() {
-		wg.Add(1)
-		go func(p string) {
-			defer wg.Done()
-			s.scores.build(p)
-		}(p)
+// switchVersionAndRebuild switches the lilypond binary *one* file builds
+// with and rebuilds just that file. Unlike format, there's no deferred
+// "pending" step needed here - a version switch doesn't change which UI
+// (SVG pages vs PDF iframe) the frontend renders, so showing the new
+// selection immediately in that file's menu is harmless even before the
+// rebuild it kicks off finishes. Also updates the shared default (see
+// versionConfig.setActive) for the next newly-opened file.
+func (s *server) switchVersionAndRebuild(file, lilyPath string) {
+	sc, ok := s.scores.get(file)
+	if !ok {
+		return
 	}
-	wg.Wait()
-}
-
-// switchVersionAndRebuild switches the lilypond binary builds run with,
-// rebuilds every open file with it, and only then marks the version
-// "active" - so the version picker never claims a version is active while
-// open documents still reflect the previous one. The frontend polls
-// /api/lilypond and shows the requested version as merely pending until
-// this finishes and the active field actually changes.
-func (s *server) switchVersionAndRebuild(path string) {
-	s.scores.setLily(path)
-	s.rebuildAll()
-	if err := s.versions.setActive(path); err != nil {
-		log.Printf("saving active lilypond version: %v", err)
+	sc.setLily(lilyPath)
+	s.scores.build(file)
+	if err := s.versions.setActive(lilyPath); err != nil {
+		log.Printf("saving default lilypond version: %v", err)
 	}
 }
 
@@ -330,26 +332,34 @@ func (s *server) handleLilypondActive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	var req pathRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
-		http.Error(w, "missing path", http.StatusBadRequest)
+	var req struct {
+		File string `json:"file"`
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.File == "" || req.Path == "" {
+		http.Error(w, "need a file and a lilypond path", http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-	go s.switchVersionAndRebuild(req.Path)
+	go s.switchVersionAndRebuild(req.File, req.Path)
 }
 
 // handleLilypondAdd registers a new lilypond binary (probing it to confirm
-// it's actually runnable and to derive its version label), then switches to
-// it the same way handleLilypondActive does.
+// it's actually runnable and to derive its version label) - added to the
+// shared known-installs list, so it shows up as an option for every file's
+// menu, not just the one that found it - then switches that one file to it
+// the same way handleLilypondActive does.
 func (s *server) handleLilypondAdd(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	var req pathRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Path) == "" {
-		http.Error(w, "missing path", http.StatusBadRequest)
+	var req struct {
+		File string `json:"file"`
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.File == "" || strings.TrimSpace(req.Path) == "" {
+		http.Error(w, "need a file and a lilypond path", http.StatusBadRequest)
 		return
 	}
 	v, err := s.versions.add(req.Path)
@@ -359,5 +369,5 @@ func (s *server) handleLilypondAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
-	go s.switchVersionAndRebuild(v.Path)
+	go s.switchVersionAndRebuild(req.File, v.Path)
 }

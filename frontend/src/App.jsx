@@ -7,32 +7,13 @@ export default function App() {
   const [pagesByPath, setPagesByPath] = useState({})
   const [modalPath, setModalPath] = useState(null) // null = closed, string (possibly '') = open
   const [logPath, setLogPath] = useState(null) // path whose terminal-output modal is open, or null
-  const [menuOpen, setMenuOpen] = useState(false)
   const requestedRef = useRef(new Set())
   const buildingRef = useRef(new Set()) // paths that were building as of the last poll
-  const menuRef = useRef(null)
 
   const buildingPaths = useMemo(
     () => new Set(files.filter((f) => f.building).map((f) => f.path)),
     [files],
   )
-
-  // A dropdown, not a modal: clicking elsewhere should close this and still
-  // do whatever that click normally does (switch tabs, scroll the
-  // document) rather than being swallowed by an overlay. mousedown (not
-  // click) so this fires, and the menu is gone, before the click itself
-  // lands on whatever's underneath. The ref covers the hamburger button
-  // itself too, not just the dropdown - otherwise clicking the hamburger to
-  // close the open menu would mousedown-close it here and then its own
-  // onClick toggle would immediately reopen it.
-  useEffect(() => {
-    if (!menuOpen) return
-    function handlePointerDown(e) {
-      if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false)
-    }
-    document.addEventListener('mousedown', handlePointerDown)
-    return () => document.removeEventListener('mousedown', handlePointerDown)
-  }, [menuOpen])
 
   const loadPages = useCallback(async (path, count) => {
     if (count === 0) {
@@ -195,16 +176,6 @@ export default function App() {
         <div className="tabAdd" onClick={pickFile} title="Open a file">
           +
         </div>
-        <div className="hamburgerWrap" ref={menuRef}>
-          <div
-            className="hamburger"
-            onClick={() => setMenuOpen((v) => !v)}
-            title="Administrative tasks"
-          >
-            ☰
-          </div>
-          {menuOpen && <VersionMenu onClose={() => setMenuOpen(false)} />}
-        </div>
       </div>
       {files.map((f) => (
         <ScorePanel
@@ -335,7 +306,11 @@ function WarningIcon() {
 // One persistent panel per open file, shown/hidden with display rather than
 // mounted/unmounted, so each file keeps its own scroll position (a shared
 // element would reset to whatever scrollTop the previous tab left behind)
-// and its SVG only needs fetching once.
+// and its SVG only needs fetching once. Wrapped in a non-scrolling
+// positioned container so DocumentMenu's hamburger can sit fixed in the
+// top-right corner, ignoring whatever the inner viewer scrolls to - an
+// absolutely-positioned child of the *scrolling* element itself would
+// scroll away with the content instead of staying put.
 function ScorePanel({ path, active, error, pages, building, format, rev }) {
   const ref = useRef(null)
 
@@ -360,20 +335,12 @@ function ScorePanel({ path, active, error, pages, building, format, rev }) {
     }
   }, [pages, format])
 
+  let content
   if (error) {
-    return (
-      <pre className="buildError" style={{ display: active ? 'block' : 'none' }}>
-        {error}
-      </pre>
-    )
-  }
-
-  if (format === 'pdf') {
-    return (
-      <div
-        className={'viewer pdfViewer' + (building ? ' building' : '')}
-        style={{ display: active ? 'block' : 'none' }}
-      >
+    content = <pre className="buildError">{error}</pre>
+  } else if (format === 'pdf') {
+    content = (
+      <div className={'viewer pdfViewer' + (building ? ' building' : '')}>
         {/* rev starts at 0 before any build has finished - nothing to show
             yet, same as an empty pages array below. The src is keyed on rev
             (not just path) so the iframe only reloads once a build actually
@@ -398,17 +365,50 @@ function ScorePanel({ path, active, error, pages, building, format, rev }) {
         )}
       </div>
     )
+  } else {
+    content = (
+      <div className={'viewer' + (building ? ' building' : '')} ref={ref}>
+        {(pages || []).map((p, i) => (
+          <div className="page" key={i} dangerouslySetInnerHTML={{ __html: p }} />
+        ))}
+      </div>
+    )
   }
 
   return (
-    <div
-      className={'viewer' + (building ? ' building' : '')}
-      ref={ref}
-      style={{ display: active ? 'block' : 'none' }}
-    >
-      {(pages || []).map((p, i) => (
-        <div className="page" key={i} dangerouslySetInnerHTML={{ __html: p }} />
-      ))}
+    <div className="panelWrap" style={{ display: active ? 'flex' : 'none' }}>
+      <DocumentMenu path={path} />
+      {content}
+    </div>
+  )
+}
+
+// The per-document hamburger: LilyPond version and output format are
+// settings for *this one file*, not shared across every open tab, so the
+// menu lives on the document panel itself (top-right, floating over the
+// content) rather than in the app's header.
+function DocumentMenu({ path }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+
+  // Same outside-click-to-close approach as the old global menu, just
+  // scoped to this one document's own ref/state instead of a single
+  // app-wide one.
+  useEffect(() => {
+    if (!open) return
+    function handlePointerDown(e) {
+      if (ref.current && !ref.current.contains(e.target)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => document.removeEventListener('mousedown', handlePointerDown)
+  }, [open])
+
+  return (
+    <div className="docMenuWrap" ref={ref}>
+      <div className="hamburger" onClick={() => setOpen((v) => !v)} title="Document settings">
+        ☰
+      </div>
+      {open && <VersionMenu filePath={path} />}
     </div>
   )
 }
@@ -463,20 +463,19 @@ function OpenFileModal({ initialPath, onClose, onOpen }) {
   )
 }
 
-// A two-way toggle for the output format builds use, next to (but
-// independent of) the LilyPond version picker in the same hamburger menu.
-// Global, not per-file - like the version choice, switching it rebuilds
-// every open file in the background; each tab's panel picks up the new
-// format once its own rebuild finishes (see ScorePanel), via the format
-// field /api/files already reports per file.
-function FormatToggle() {
+// A two-way toggle for the output format *this one file* builds with, next
+// to (but independent of) the LilyPond version picker in the same
+// per-document menu. Switching it rebuilds just this file in the
+// background; the panel picks up the new format once that rebuild finishes
+// (see ScorePanel), via the format field /api/files reports per file.
+function FormatToggle({ filePath }) {
   const [format, setFormat] = useState('svg')
 
   useEffect(() => {
-    fetch('/api/format')
+    fetch('/api/format?file=' + encodeURIComponent(filePath))
       .then((res) => res.json())
       .then((data) => setFormat(data.format || 'svg'))
-  }, [])
+  }, [filePath])
 
   async function choose(next) {
     if (next === format) return
@@ -484,7 +483,7 @@ function FormatToggle() {
     await fetch('/api/format', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ format: next }),
+      body: JSON.stringify({ file: filePath, format: next }),
     })
   }
 
@@ -506,7 +505,7 @@ function FormatToggle() {
   )
 }
 
-function VersionMenu({ onClose }) {
+function VersionMenu({ filePath }) {
   const [versions, setVersions] = useState([])
   const [active, setActive] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -514,13 +513,13 @@ function VersionMenu({ onClose }) {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    fetch('/api/lilypond')
+    fetch('/api/lilypond?file=' + encodeURIComponent(filePath))
       .then((res) => res.json())
       .then((data) => {
         setVersions(data.versions || [])
         setActive(data.active || '')
       })
-  }, [])
+  }, [filePath])
 
   // Clicking a version applies it immediately and collapses the list back
   // to the closed select box, like a normal <select> - no separate confirm
@@ -533,7 +532,7 @@ function VersionMenu({ onClose }) {
     const res = await fetch('/api/lilypond/active', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }),
+      body: JSON.stringify({ file: filePath, path }),
     })
     if (!res.ok) {
       setError(await res.text())
@@ -551,7 +550,7 @@ function VersionMenu({ onClose }) {
     const res = await fetch('/api/lilypond/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: path.trim() }),
+      body: JSON.stringify({ file: filePath, path: path.trim() }),
     })
     if (!res.ok) {
       setError(await res.text())
@@ -583,15 +582,15 @@ function VersionMenu({ onClose }) {
 
   return (
     <div className="dropdown">
-      <FormatToggle />
+      <FormatToggle filePath={filePath} />
       {/* A select-style chooser, but not a native <select>: a native one's
           OS-rendered option popup can emit a mousedown that the
-          outside-click-closes listener (see App's menuRef effect) treats as
-          "outside," closing the menu before the selection actually takes -
-          the native popup isn't really part of the page's normal DOM click
-          path. This closed/expanded box reproduces the same interaction
-          (click to open a list, click an option to choose and close)
-          entirely in normal DOM elements. */}
+          outside-click-closes listener (see DocumentMenu's effect) treats
+          as "outside," closing the menu before the selection actually takes
+          - the native popup isn't really part of the page's normal DOM
+          click path. This closed/expanded box reproduces the same
+          interaction (click to open a list, click an option to choose and
+          close) entirely in normal DOM elements. */}
       <div className="selectBoxWrap">
         <div className="selectBox" onClick={() => setExpanded((v) => !v)}>
           <span className="selectBoxLabel">{activeLabel}</span>
