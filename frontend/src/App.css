@@ -177,12 +177,18 @@
    and this sits exactly on top of the stretch behind it. top/right are
    relative to .dropdown's *padding* box, so -1px reaches past that to
    its actual border edge on each side; translateY(-100%) sticks it up
-   flush above dropdown's top edge without hardcoding a height. */
+   flush above dropdown's top edge without hardcoding a height.
+   border-bottom-color is the actual fix for the visible seam line - it
+   was never .dropdown's border showing through (that part was already
+   covered correctly); it was *this element's own* bottom border, still
+   inherited from the base .hamburger rule, drawing a second line right
+   on top of where .dropdown's border already runs underneath it. */
 .dropdown .hamburger {
   position: absolute;
   top: -1px;
   right: -1px;
   transform: translateY(-100%);
+  border-bottom-color: transparent;
   border-radius: 4px 4px 0 0;
   box-shadow: none;
 }
