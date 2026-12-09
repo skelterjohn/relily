@@ -236,6 +236,7 @@ export default function App() {
 // running, and stops polling as soon as the response says the build is
 // done - the log value from that same response is already the final one.
 function LogModal({ path, onClose }) {
+  const [cmd, setCmd] = useState('')
   const [log, setLog] = useState('')
   const [building, setBuilding] = useState(true)
   const [elapsed, setElapsed] = useState(0)
@@ -254,6 +255,7 @@ function LogModal({ path, onClose }) {
         return
       }
       if (cancelled) return
+      setCmd(data.cmd || '')
       setLog(data.log || '')
       setBuilding(!!data.building)
       setElapsed(data.elapsedSeconds || 0)
@@ -280,6 +282,7 @@ function LogModal({ path, onClose }) {
         <div className="modalTitle">
           Build output ({Math.round(elapsed)}s{building ? '…' : ''})
         </div>
+        {cmd && <div className="cmdBox">{cmd}</div>}
         <pre className="logContent" ref={preRef}>
           {log || (building ? 'Starting…' : '(no output)')}
         </pre>

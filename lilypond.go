@@ -32,6 +32,7 @@ type score struct {
 	pages    []string
 	lastErr  string
 	building bool
+	cmd      string        // the exact command line run for the current/most recent build (see build), shown above the log in the frontend's modal
 	log      []byte        // lilypond's stdout+stderr, growing live during a build (see liveLogWriter)
 	buildAt  time.Time     // when the in-progress (or most recent) build started
 	buildFor time.Duration // wall time of the most recently *finished* build; meaningless while building
@@ -257,6 +258,11 @@ func (ss *scoreSet) build(path string) {
 	cmd := exec.Command(lily, args...)
 	cmd.Dir = s.dir
 	hideWindow(cmd)
+
+	s.mu.Lock()
+	s.cmd = commandLine(lily, args)
+	s.mu.Unlock()
+
 	w := &liveLogWriter{s: s}
 	cmd.Stdout = w
 	cmd.Stderr = w
@@ -282,6 +288,22 @@ func (ss *scoreSet) build(path string) {
 		}
 	}
 	s.mu.Unlock()
+}
+
+// commandLine renders a command for display (see /api/log in server.go),
+// quoting any argument that contains a space (paths most commonly) so it
+// reads as the single shell-ish token it actually is instead of looking
+// like two arguments.
+func commandLine(bin string, args []string) string {
+	parts := make([]string, 0, len(args)+1)
+	for _, a := range append([]string{bin}, args...) {
+		if strings.ContainsAny(a, " \t") {
+			parts = append(parts, `"`+a+`"`)
+		} else {
+			parts = append(parts, a)
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // liveLogWriter appends everything lilypond writes to s.log as it's

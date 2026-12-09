@@ -164,6 +164,7 @@ func (s *server) handleLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sc.mu.Lock()
+	cmdLine := sc.cmd
 	logText := string(sc.log)
 	building := sc.building
 	// While building, the duration is "so far" (ticks up each poll); once
@@ -175,6 +176,7 @@ func (s *server) handleLog(w http.ResponseWriter, r *http.Request) {
 	sc.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
+		"cmd":            cmdLine,
 		"log":            logText,
 		"building":       building,
 		"elapsedSeconds": elapsed.Seconds(),
