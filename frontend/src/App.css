@@ -118,9 +118,18 @@
   --wails-draggable: drag;
 }
 
+.menubarLogo {
+  height: 20px;
+  width: auto;
+  margin-left: 10px;
+  /* No --wails-draggable override here, deliberately - a plain decorative
+     icon with no click handler should just drag the window like the rest
+     of the bar, the same as an app icon in a native title bar would. */
+}
+
 .fileMenuWrap {
   position: relative;
-  margin-left: 8px;
+  margin-left: 6px;
   --wails-draggable: no-drag;
 }
 

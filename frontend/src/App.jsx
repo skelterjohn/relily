@@ -199,6 +199,7 @@ export default function App() {
           also matching a real one. */}
       {!nativeMenu && (
         <div className="menubar" onDoubleClick={() => window.runtime?.WindowToggleMaximise()}>
+          <img className="menubarLogo" src="/logo.svg" alt="" />
           <FileMenu
             onOpen={pickFile}
             onClose={() => closePath(current)}
