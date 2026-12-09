@@ -403,21 +403,27 @@ function DocumentMenu({ path }) {
     return () => document.removeEventListener('mousedown', handlePointerDown)
   }, [open])
 
-  // The hamburger moves *inside* .dropdown once it's open (see VersionMenu)
-  // rather than staying a sibling next to it - a child always paints over
-  // its own parent's border by normal stacking rules, with no z-index
-  // needed, which turned out to be more reliable than trying to out-stack
-  // a positioned sibling by z-index alone (see the border-overlap comment
-  // on .dropdown .hamburger in App.css).
+  // This standalone hamburger stays mounted (just hidden, not removed)
+  // even while open - .dropdown is position: absolute, so it doesn't
+  // contribute to docMenuWrap's flow height on its own; without something
+  // in flow to reserve that height, docMenuWrap would collapse to 0 the
+  // moment .dropdown replaced it, and .dropdown's "top: 100%" (which
+  // depends on docMenuWrap's height) would suddenly anchor to the very
+  // top of where the button used to be instead of its bottom - the
+  // "whole thing hops up" jump. The *visible* hamburger while open is a
+  // second one living inside .dropdown itself (see VersionMenu) for the
+  // border-overlap trick; this one just holds the layout's shape.
   return (
     <div className="docMenuWrap" ref={ref}>
-      {open ? (
-        <VersionMenu filePath={path} onToggle={() => setOpen(false)} />
-      ) : (
-        <div className="hamburger" onClick={() => setOpen(true)} title="Document settings">
-          ☰
-        </div>
-      )}
+      <div
+        className="hamburger"
+        style={open ? { visibility: 'hidden' } : undefined}
+        onClick={() => setOpen((v) => !v)}
+        title="Document settings"
+      >
+        ☰
+      </div>
+      {open && <VersionMenu filePath={path} onToggle={() => setOpen(false)} />}
     </div>
   )
 }
