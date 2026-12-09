@@ -64,7 +64,7 @@ func setupApp() http.Handler {
 	}
 	log.Printf("using lilypond: %s", lily)
 
-	scores := newScoreSet(lily, vc.formatValue(), abs)
+	scores := newScoreSet(lily, vc.formatValue(), vc.publishToValue(), abs)
 	// Apply each restored file's own saved settings on top of the defaults
 	// open() just seeded it with - only when restoring (not for files
 	// passed as plain CLI args, which always start from the current
@@ -79,6 +79,9 @@ func setupApp() http.Handler {
 		}
 		if e.Format != "" {
 			sc.setWantFormat(e.Format)
+		}
+		if e.PublishTo != "" {
+			sc.setPublishTo(e.PublishTo)
 		}
 	}
 	srv := newServer(scores, vc)

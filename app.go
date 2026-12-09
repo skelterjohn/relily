@@ -50,6 +50,14 @@ func (a *App) SelectLilypondBinary() (string, error) {
 	})
 }
 
+// SelectPublishDir opens the native "choose a folder" dialog for setting
+// a file's publish destination.
+func (a *App) SelectPublishDir() (string, error) {
+	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Choose a publish destination",
+	})
+}
+
 // Platform reports the OS the frontend is running on, so it can decide
 // whether to draw its own full-width menubar (Windows/Linux - see
 // main.go: Frameless there, since those platforms have no menu bar

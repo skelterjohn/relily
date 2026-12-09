@@ -60,6 +60,8 @@ func (s *server) Mux() http.Handler {
 	mux.HandleFunc("/api/lilypond/active", s.handleLilypondActive)
 	mux.HandleFunc("/api/lilypond/add", s.handleLilypondAdd)
 	mux.HandleFunc("/api/defaults/apply-all", s.handleDefaultsApplyAll)
+	mux.HandleFunc("/api/publish", s.handlePublishPath)
+	mux.HandleFunc("/api/publish/run", s.handlePublishRun)
 	return mux
 }
 
@@ -306,6 +308,81 @@ func (s *server) handleFormat(w http.ResponseWriter, r *http.Request) {
 	} else {
 		go s.switchFormatAndRebuild(req.File, req.Format)
 	}
+}
+
+// handlePublishPath is dual-mode like handleFormat/handleLilypondList: GET
+// without ?file= reports the shared default destination, POST without
+// "file" in the body sets it; naming a file reads/writes that one
+// document's own destination instead. Unlike format/lily, setting this
+// doesn't rebuild or even touch anything about the current render - it's
+// just where a later "publish now" (see handlePublishRun) will copy to.
+func (s *server) handlePublishPath(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		file := r.URL.Query().Get("file")
+		path := s.scores.defaultPublishToValue()
+		if file != "" {
+			if sc, ok := s.scores.get(file); ok {
+				path = sc.publishToValue()
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"path": path})
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		File string `json:"file"`
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if req.File == "" {
+		s.scores.setDefaultPublishTo(req.Path)
+		if err := s.versions.setPublishTo(req.Path); err != nil {
+			log.Printf("saving default publish destination: %v", err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	sc, ok := s.scores.get(req.File)
+	if !ok {
+		http.Error(w, "unknown file", http.StatusNotFound)
+		return
+	}
+	sc.setPublishTo(req.Path)
+	s.scores.persistOpenFiles()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handlePublishRun is the explicit "publish now" action - it does not run
+// as a side effect of rebuilding or switching settings, only when asked.
+func (s *server) handlePublishRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		File string `json:"file"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.File == "" {
+		http.Error(w, "need a file", http.StatusBadRequest)
+		return
+	}
+	sc, ok := s.scores.get(req.File)
+	if !ok {
+		http.Error(w, "unknown file", http.StatusNotFound)
+		return
+	}
+	if err := sc.publish(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type lilypondListResponse struct {

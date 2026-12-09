@@ -23,11 +23,12 @@ type lilypondVersion struct {
 // plus which one is active. Persisted to a JSON file so manually-added
 // versions and the active choice survive a restart.
 type versionConfig struct {
-	mu       sync.Mutex
-	path     string
-	Versions []lilypondVersion `json:"versions"`
-	Active   string            `json:"active"`
-	Format   string            `json:"format"` // "svg" or "pdf" - output format, persisted alongside version choice
+	mu        sync.Mutex
+	path      string
+	Versions  []lilypondVersion `json:"versions"`
+	Active    string            `json:"active"`
+	Format    string            `json:"format"`    // "svg" or "pdf" - output format, persisted alongside version choice
+	PublishTo string            `json:"publishTo"` // default "publish to" folder for newly-opened files (see score.publishTo)
 }
 
 func configFilePath() (string, error) {
@@ -133,6 +134,19 @@ func (vc *versionConfig) formatValue() string {
 func (vc *versionConfig) setFormat(format string) error {
 	vc.mu.Lock()
 	vc.Format = format
+	vc.mu.Unlock()
+	return vc.save()
+}
+
+func (vc *versionConfig) publishToValue() string {
+	vc.mu.Lock()
+	defer vc.mu.Unlock()
+	return vc.PublishTo
+}
+
+func (vc *versionConfig) setPublishTo(path string) error {
+	vc.mu.Lock()
+	vc.PublishTo = path
 	vc.mu.Unlock()
 	return vc.save()
 }

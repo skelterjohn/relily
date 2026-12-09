@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -42,6 +43,7 @@ type score struct {
 	format     string        // "svg" or "pdf" - whichever format this score was *last built* with; what the frontend actually renders by (see fileInfo.Format), kept distinct from wantFormat so a switch doesn't flip the viewer to a format with no output yet
 	pdfPath    string        // set when format == "pdf" and the build succeeded; empty otherwise
 	rev        int           // incremented after every build attempt, so the frontend can tell a finished rebuild from a no-op poll without comparing content
+	publishTo  string        // destination folder for this file's "publish now" (see publish) - per-document, like lily/wantFormat
 }
 
 // setLily changes which lilypond binary this one file builds with. Unlike
@@ -75,6 +77,69 @@ func (s *score) wantFormatValue() string {
 	return s.wantFormat
 }
 
+func (s *score) setPublishTo(dir string) {
+	s.mu.Lock()
+	s.publishTo = dir
+	s.mu.Unlock()
+}
+
+func (s *score) publishToValue() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.publishTo
+}
+
+// publish copies this file's most recently rendered output - whichever
+// format it's currently set to, SVG's page files or the one PDF (see the
+// comment on scoreSet.build for why SVG alone can mean several files) -
+// into its configured publishTo folder, creating it if it doesn't exist
+// yet. Deliberately doesn't rebuild first: it publishes whatever's
+// already on screen, so the usual watcher-triggered rebuild from saving
+// the source file is what keeps that current, not this.
+func (s *score) publish() error {
+	s.mu.Lock()
+	dir := s.publishTo
+	format := s.format
+	lastErr := s.lastErr
+	pages := append([]string(nil), s.pages...)
+	pdfPath := s.pdfPath
+	s.mu.Unlock()
+
+	if dir == "" {
+		return fmt.Errorf("set a publish destination first")
+	}
+	if lastErr != "" {
+		return fmt.Errorf("fix the build error before publishing")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("creating publish folder: %w", err)
+	}
+
+	if format == "pdf" {
+		if pdfPath == "" {
+			return fmt.Errorf("nothing rendered yet")
+		}
+		return copyFile(pdfPath, filepath.Join(dir, s.base+".pdf"))
+	}
+	if len(pages) == 0 {
+		return fmt.Errorf("nothing rendered yet")
+	}
+	for _, p := range pages {
+		if err := copyFile(p, filepath.Join(dir, filepath.Base(p))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyFile(src, dst string) error {
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, b, 0o644)
+}
+
 // scoreSet is the live set of watched files. It starts from the command-line
 // arguments but can grow and shrink at runtime via open()/close(), called
 // from the /api/open and /api/close handlers. defaultLily/defaultFormat seed
@@ -82,16 +147,17 @@ func (s *score) wantFormatValue() string {
 // output format are per-document from there on (see score.lily,
 // score.wantFormat), not shared across every open file.
 type scoreSet struct {
-	mu            sync.RWMutex
-	defaultLily   string
-	defaultFormat string
-	scores        map[string]*score
-	order         []string           // display/open order
-	watchHook     func(string) error // set by main() once the watcher exists; lets build() start watching a newly-discovered \include's directory
+	mu               sync.RWMutex
+	defaultLily      string
+	defaultFormat    string
+	defaultPublishTo string
+	scores           map[string]*score
+	order            []string           // display/open order
+	watchHook        func(string) error // set by main() once the watcher exists; lets build() start watching a newly-discovered \include's directory
 }
 
-func newScoreSet(defaultLily, defaultFormat string, paths []string) *scoreSet {
-	ss := &scoreSet{defaultLily: defaultLily, defaultFormat: defaultFormat, scores: map[string]*score{}}
+func newScoreSet(defaultLily, defaultFormat, defaultPublishTo string, paths []string) *scoreSet {
+	ss := &scoreSet{defaultLily: defaultLily, defaultFormat: defaultFormat, defaultPublishTo: defaultPublishTo, scores: map[string]*score{}}
 	for _, p := range paths {
 		ss.open(p)
 	}
@@ -126,6 +192,18 @@ func (ss *scoreSet) defaultFormatValue() string {
 	return ss.defaultFormat
 }
 
+func (ss *scoreSet) setDefaultPublishTo(dir string) {
+	ss.mu.Lock()
+	ss.defaultPublishTo = dir
+	ss.mu.Unlock()
+}
+
+func (ss *scoreSet) defaultPublishToValue() string {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	return ss.defaultPublishTo
+}
+
 // setWatchHook wires up the function build() calls to start watching a
 // newly-discovered \include's directory. Set once, after the watcher
 // exists (see setup.go) - build() tolerates it being nil for calls that
@@ -157,7 +235,7 @@ func (ss *scoreSet) persistOpenFiles() {
 			continue
 		}
 		s.mu.Lock()
-		entries = append(entries, openFileEntry{Path: p, Lily: s.lily, Format: s.wantFormat})
+		entries = append(entries, openFileEntry{Path: p, Lily: s.lily, Format: s.wantFormat, PublishTo: s.publishTo})
 		s.mu.Unlock()
 	}
 
@@ -210,6 +288,7 @@ func (ss *scoreSet) open(path string) bool {
 		base:       base,
 		lily:       ss.defaultLily,
 		wantFormat: ss.defaultFormat,
+		publishTo:  ss.defaultPublishTo,
 	}
 	ss.order = append(ss.order, path)
 	ss.mu.Unlock()

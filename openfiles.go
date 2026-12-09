@@ -23,9 +23,10 @@ func openFilesPath() (string, error) {
 // output format instead of falling back to whatever the global default
 // happens to be.
 type openFileEntry struct {
-	Path   string `json:"path"`
-	Lily   string `json:"lily"`
-	Format string `json:"format"`
+	Path      string `json:"path"`
+	Lily      string `json:"lily"`
+	Format    string `json:"format"`
+	PublishTo string `json:"publishTo"`
 }
 
 type openFilesState struct {

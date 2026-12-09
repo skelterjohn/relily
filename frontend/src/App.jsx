@@ -808,7 +808,103 @@ function SettingsFields({ filePath }) {
         </div>
       )}
       {error && <div className="modalError">{error}</div>}
+      <PublishField filePath={filePath} />
     </>
+  )
+}
+
+// Where "publish now" (see below) copies this file's most recently
+// rendered output - a folder, not a specific filename, since the
+// published name is just the source's own base name plus whatever
+// extension the current format produces (see score.publish on the Go
+// side). filePath present/absent (per-document vs. the Defaults dialog)
+// works exactly like the rest of SettingsFields: same fetch/save logic,
+// just an optional ?file=/"file" - "publish now" itself only makes sense
+// for one specific document, so that button only renders when filePath
+// is given.
+function PublishField({ filePath }) {
+  const [path, setPath] = useState('')
+  const [error, setError] = useState('')
+  const [justPublished, setJustPublished] = useState(false)
+
+  useEffect(() => {
+    fetch('/api/publish' + fileQuery(filePath))
+      .then((res) => res.json())
+      .then((data) => setPath(data.path || ''))
+  }, [filePath])
+
+  async function save(newPath) {
+    setError('')
+    const res = await fetch('/api/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(withFile(filePath, { path: newPath })),
+    })
+    if (!res.ok) {
+      setError(await res.text())
+    }
+  }
+
+  async function browse() {
+    setError('')
+    // Inside the Wails desktop shell this is a real native dialog; a plain
+    // browser tab can't get a path back from one (see OpenFileModal's
+    // comment) - the field is already a plain text input either way, so
+    // there's no separate typed-path fallback needed here like the
+    // LilyPond picker has.
+    const selectDir = window.go?.main?.App?.SelectPublishDir
+    if (!selectDir) return
+    try {
+      const dir = await selectDir()
+      if (dir) {
+        setPath(dir)
+        await save(dir)
+      }
+    } catch (err) {
+      setError(err.message || String(err))
+    }
+  }
+
+  async function publishNow() {
+    setError('')
+    setJustPublished(false)
+    const res = await fetch('/api/publish/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file: filePath }),
+    })
+    if (!res.ok) {
+      setError(await res.text())
+      return
+    }
+    setJustPublished(true)
+  }
+
+  return (
+    <div className="publishField">
+      <div className="fieldLabel">Publish to</div>
+      <div className="modalRow">
+        <input
+          type="text"
+          value={path}
+          onChange={(e) => {
+            setPath(e.target.value)
+            setJustPublished(false)
+          }}
+          onBlur={() => save(path)}
+          placeholder="path\to\folder"
+        />
+        <button type="button" onClick={browse} title="Choose a folder">
+          Browse...
+        </button>
+      </div>
+      {filePath && (
+        <button type="button" onClick={publishNow} disabled={!path}>
+          {justPublished ? 'Published' : 'Publish now'}
+        </button>
+      )}
+      {error && <div className="modalError">{error}</div>}
+    </div>
   )
 }
 

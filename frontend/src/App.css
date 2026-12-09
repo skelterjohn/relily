@@ -478,6 +478,40 @@
   font-size: 13px;
 }
 
+.fieldLabel {
+  font-size: 12px;
+  color: #999;
+}
+
+.publishField {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Scoped to .publishField rather than broadened to every .modalRow
+   button (the pre-existing "Add" button for a new LilyPond path is
+   otherwise unstyled, default browser chrome) - fixing that is a
+   separate papercut from what was actually asked here. */
+.publishField button {
+  background: #3a3a3a;
+  border: 1px solid #555;
+  color: #eee;
+  border-radius: 4px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.publishField button:hover {
+  background: #4a4a4a;
+}
+
+.publishField button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .modalActions {
   display: flex;
   justify-content: flex-end;
