@@ -138,6 +138,9 @@
 
 .fileMenuList {
   width: 160px;
+  /* .versionList's own z-index (1) isn't enough here - see .menuScrim's
+     comment for why this specific menu needs to clear more than that. */
+  z-index: 8;
 }
 
 .fileMenuDivider {
@@ -189,15 +192,24 @@
    FileMenu or DocumentMenu dropdown - clicking anywhere outside the menu
    itself lands here and closes it. Same idea as .modalOverlay, just
    transparent; a document-level "mousedown outside this ref" listener
-   (tried first) didn't reliably dismiss either menu. z-index: 0 only
-   needs to clear auto/unpositioned content - every dropdown this sits
-   behind (.versionList: 1, .dropdown: 10, .docMenuWrap: 5) already sets
-   its own higher value, so clicks on the menu itself still reach it
-   first. */
+   (tried first) didn't reliably dismiss either menu.
+   z-index: 7, not 0 - FileMenu's scrim is a child of .fileMenuWrap, which
+   (like .menubar above it) doesn't establish its own stacking context, so
+   it was competing directly, globally, against .docMenuWrap's z-index: 5
+   elsewhere on the page - and losing, since 0 < 5. The currently-open
+   document's hamburger button (docMenuWrap's own content, even closed)
+   sat above the scrim there, so a click landing on it didn't reach the
+   scrim to dismiss the File menu. 7 clears that; staying under 10 still
+   lets .dropdown (DocumentMenu's own popup, itself nested *inside*
+   docMenuWrap's isolated context, so it only needs to beat this scrim
+   locally, not the global reshuffle above) remain clickable on top of its
+   own paired scrim. FileMenu's own list needs the same treatment - see
+   .fileMenuList's z-index below, since .versionList's default (1) would
+   otherwise now sit *under* this scrim too. */
 .menuScrim {
   position: fixed;
   inset: 0;
-  z-index: 0;
+  z-index: 7;
 }
 
 .docMenuWrap {
