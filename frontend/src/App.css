@@ -129,8 +129,12 @@
 /* Floats over sheet music or a PDF page, not the dark header it used to
    sit in - needs its own visible chrome (the soft white outline), and the
    same background color as the dropdown below it (not merged into one
-   element - just matched so the two read as one component when touching). */
+   element - just matched so the two read as one component when touching).
+   position: relative so the "open" rule below can out-stack .dropdown via
+   z-index (a plain static element would otherwise paint *under* a
+   positioned sibling regardless of DOM order). */
 .hamburger {
+  position: relative;
   padding: 4px 10px;
   border: 1px solid rgba(255, 255, 255, 0.45);
   border-radius: 4px;
@@ -146,20 +150,24 @@
   color: #fff;
 }
 
-/* While the dropdown is open, the hamburger reads as that panel's own
-   header rather than a separate floating button sitting above it: flush
-   against the dropdown (no gap - see .dropdown's margin-top: 0), square
-   where the two meet instead of each rounding its own corner there, and no
-   border drawn along that shared edge - so the background runs
-   continuously from one into the other instead of a line cutting across
-   it. No shadow of its own either; the combined shape gets its lift from
-   the dropdown's shadow below instead of each box casting one.
-   docMenuWrap's explicit "open" class (not a :has() selector - WebView2's
-   Chromium build doesn't support it) is what drives this. */
+/* Same trick as the active document tab overlapping .tabs' bottom border
+   (see .tab.active's margin-bottom: -1px below) - rather than deleting a
+   border segment and hoping the two backgrounds blend where it used to
+   be (they didn't quite; shadows and anti-aliasing left a visible seam),
+   .dropdown keeps its full, continuous border including the top, and the
+   hamburger's own matching background is shifted down 1px to paint
+   directly over the stretch of that border it sits in front of - the
+   border still traces straight across the dropdown's top edge, just
+   detouring up and around the hamburger exactly like it detours around
+   the active tab. No shadow of its own while open either; the combined
+   shape gets its lift from the dropdown's shadow below instead of each
+   box casting one. docMenuWrap's explicit "open" class (not a :has()
+   selector - WebView2's Chromium build doesn't support it) drives this. */
 .docMenuWrap.open .hamburger {
-  border-bottom-color: transparent;
   border-radius: 4px 4px 0 0;
   box-shadow: none;
+  margin-bottom: -1px;
+  z-index: 11;
 }
 
 .dropdown {
@@ -170,7 +178,6 @@
   z-index: 10;
   background: #2a2a2a;
   border: 1px solid rgba(255, 255, 255, 0.45);
-  border-top: none;
   border-radius: 0 0 8px 8px;
   padding: 16px;
   width: 320px;
