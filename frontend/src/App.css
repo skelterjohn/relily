@@ -119,7 +119,10 @@
 .docMenuWrap {
   position: absolute;
   top: 8px;
-  right: 8px;
+  /* Clears .viewer's scrollbar (right: 8px sat right under it) - fine for
+     this to hang a little past the content's right edge rather than
+     collide with the scrollbar. */
+  right: 24px;
   z-index: 5;
 }
 
