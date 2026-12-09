@@ -18,6 +18,19 @@ export default function App() {
     [files],
   )
 
+  // Keyed off the name string, not the active fileInfo object itself -
+  // `files` is a whole new array/objects every 1s poll (see loadFiles),
+  // so depending on the object would re-fire (and re-call WindowSetTitle)
+  // every poll even though the name hasn't actually changed.
+  const activeName = useMemo(
+    () => files.find((f) => f.path === current)?.name,
+    [files, current],
+  )
+
+  useEffect(() => {
+    window.runtime?.WindowSetTitle(activeName ? `${activeName} - relily` : 'relily')
+  }, [activeName])
+
   const loadPages = useCallback(async (path, count) => {
     if (count === 0) {
       setPagesByPath((prev) => ({ ...prev, [path]: [] }))
