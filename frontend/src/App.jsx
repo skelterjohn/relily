@@ -874,17 +874,22 @@ function ScorePanel({
     // zoom: <factor>, not transform:scale - zoom affects actual layout
     // size (so .viewer's own overflow:auto scrolling still works right at
     // >100%), where transform only repaints at a different size without
-    // the box model noticing. stretchToFit overrides the SVG's own
-    // physical-unit natural size instead (see .page.stretchToFit svg in
-    // App.css) - zoom wouldn't help there, since it scales a size that's
-    // still capped at the same natural width to begin with.
+    // the box model noticing. Set as a CSS custom property on .page (not
+    // inline directly on the svg - that's raw injected HTML, not a React
+    // element) so the actual .page svg CSS rule can read it; it inherits
+    // down through the DOM same as any other custom property regardless
+    // of how that DOM was built. stretchToFit overrides the SVG's own
+    // physical-unit natural size instead (.page.stretchToFit svg in
+    // App.css) - --zoom-factor is pinned to 1 in that case so the two
+    // don't fight (zoom:1 is a no-op, leaving width:100% as the only
+    // thing actually sizing it).
     content = (
       <div className={'viewer' + (building ? ' building' : '')} ref={ref}>
         {(pages || []).map((p, i) => (
           <div
             className={'page' + (stretchToFit ? ' stretchToFit' : '')}
             key={i}
-            style={stretchToFit ? undefined : { zoom: (zoom || 100) / 100 }}
+            style={{ '--zoom-factor': stretchToFit ? 1 : (zoom || 100) / 100 }}
             dangerouslySetInnerHTML={{ __html: p }}
           />
         ))}

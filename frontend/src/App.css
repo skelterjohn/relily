@@ -727,18 +727,36 @@
   margin-top: 16px;
 }
 
+/* No max-width cap here (deliberately) - zoom means "render at exactly
+   this percentage of natural size," full stop, the same as PDF mode's
+   uncapped pageWidth. Capping it back down to the viewport at low
+   window widths would silently ignore whatever zoom the user actually
+   asked for; .viewer's own overflow:auto is what's supposed to handle a
+   page wider than the window, via a scrollbar, not a shrink. --zoom-
+   factor (set in App.jsx, 1 if unset) is what actually drives size. */
 .viewer svg {
-  max-width: 100%;
   background: white;
   color: black;
+  zoom: var(--zoom-factor, 1);
 }
 
-/* Overrides the SVG's own physical-unit natural size (e.g.
-   width="210mm") that max-width:100% above only ever shrinks, never
-   grows - see ZoomField/PdfPanel's zoom prop. Higher specificity than
-   .viewer svg (two classes, not one) so it doesn't need !important. */
+/* Overrides the SVG's own physical-unit natural size entirely (e.g.
+   width="210mm") rather than scaling it - see ZoomField/PdfPanel's zoom
+   prop. Higher specificity than .viewer svg (two classes, not one) so
+   it doesn't need !important.
+   height: auto matters just as much as width: 100% here - the SVG also
+   carries its own fixed height="297mm" (or similar) attribute, and
+   without overriding that too, the default preserveAspectRatio scales
+   the whole viewBox to fit *that* unchanged height instead of the new
+   width: the box (and its white background) stretches, but every
+   element drawn inside stays pinned at its original size. auto lets the
+   browser derive the height from the intrinsic aspect ratio against the
+   new width instead, so both scale together uniformly - the same
+   uniform scale PDF mode already gets for free from pdf.js's own
+   viewport (one scale factor, not a separate width and height). */
 .page.stretchToFit svg {
   width: 100%;
+  height: auto;
 }
 
 /* display: block so there's no inline-element baseline gap below it (the
