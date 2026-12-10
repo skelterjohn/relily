@@ -65,11 +65,13 @@ func setupApp() http.Handler {
 	log.Printf("using lilypond: %s", lily)
 
 	scores := newScoreSet(docSettings{
-		Lily:         lily,
-		WantFormat:   vc.formatValue(),
-		PublishTo:    vc.publishToValue(),
-		Zoom:         vc.zoomValue(),
-		StretchToFit: vc.stretchToFitValue(),
+		Lily:          lily,
+		WantFormat:    vc.formatValue(),
+		PublishTo:     vc.publishToValue(),
+		Zoom:          vc.zoomValue(),
+		StretchToFit:  vc.stretchToFitValue(),
+		Paging:        vc.pagingValue(),
+		PageTurnAfter: vc.pageTurnAfterValue(),
 	}, abs)
 	// Apply each restored file's own saved settings on top of the defaults
 	// open() just seeded it with - only when restoring (not for files
@@ -93,6 +95,12 @@ func setupApp() http.Handler {
 			sc.setZoom(e.Zoom)
 		}
 		sc.setStretchToFit(e.StretchToFit)
+		if e.Paging != "" {
+			sc.setPaging(e.Paging)
+		}
+		if e.PageTurnAfter != "" {
+			sc.setPageTurnAfter(e.PageTurnAfter)
+		}
 	}
 	srv := newServer(scores, vc)
 

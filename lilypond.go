@@ -67,6 +67,17 @@ type docSettings struct {
 	// treatment as everything else, for free.
 	Zoom         int  // percentage; the Go zero value (0, "never configured") is normalized to 100 wherever this is read, same effect as an explicit 100
 	StretchToFit bool // ignore Zoom, stretch each page to fill the viewer's width instead
+
+	// Paging/PageTurnAfter are the same kind of pure view setting -
+	// https://github.com/skelterjohn/relily/issues/1.
+	Paging string // "vertical" (the Go zero value "" is normalized to this) or "horizontal" - pages stacked top-down vs laid out left-to-right
+	// PageTurnAfter only matters when Paging == "horizontal" - which
+	// pages are paired into a "spread," indicated with extra spacing
+	// after the page ending each one rather than uniform gaps:
+	// "odd" (zero value "" normalized to this) turns after 1, 3, 5, ... -
+	// a lone page 1 (like a cover/title page), then pairs 2-3, 4-5, ...
+	// "even" turns after 2, 4, 6, ... - pairs from the start: 1-2, 3-4, ...
+	PageTurnAfter string
 }
 
 // setLily changes which lilypond binary this one file builds with. Unlike
@@ -139,6 +150,40 @@ func (s *score) stretchToFitValue() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.settings.StretchToFit
+}
+
+func (s *score) setPaging(paging string) {
+	s.mu.Lock()
+	s.settings.Paging = paging
+	s.mu.Unlock()
+}
+
+// pagingValue normalizes an unset (empty) paging to "vertical" - see
+// docSettings.Paging's own comment.
+func (s *score) pagingValue() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settings.Paging == "" {
+		return "vertical"
+	}
+	return s.settings.Paging
+}
+
+func (s *score) setPageTurnAfter(after string) {
+	s.mu.Lock()
+	s.settings.PageTurnAfter = after
+	s.mu.Unlock()
+}
+
+// pageTurnAfterValue normalizes an unset (empty) value to "odd" - see
+// docSettings.PageTurnAfter's own comment.
+func (s *score) pageTurnAfterValue() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settings.PageTurnAfter == "" {
+		return "odd"
+	}
+	return s.settings.PageTurnAfter
 }
 
 // applySettings overwrites every default-backed setting on this file at
@@ -295,6 +340,36 @@ func (ss *scoreSet) defaultStretchToFitValue() bool {
 	return ss.defaults.StretchToFit
 }
 
+func (ss *scoreSet) setDefaultPaging(paging string) {
+	ss.mu.Lock()
+	ss.defaults.Paging = paging
+	ss.mu.Unlock()
+}
+
+func (ss *scoreSet) defaultPagingValue() string {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	if ss.defaults.Paging == "" {
+		return "vertical"
+	}
+	return ss.defaults.Paging
+}
+
+func (ss *scoreSet) setDefaultPageTurnAfter(after string) {
+	ss.mu.Lock()
+	ss.defaults.PageTurnAfter = after
+	ss.mu.Unlock()
+}
+
+func (ss *scoreSet) defaultPageTurnAfterValue() string {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	if ss.defaults.PageTurnAfter == "" {
+		return "odd"
+	}
+	return ss.defaults.PageTurnAfter
+}
+
 // defaultsValue returns the whole shared-defaults blob at once - used by
 // server.applyDefaultsToAll ("Apply to all open files") to push every
 // default field onto every open file's settings in one copy, via
@@ -338,12 +413,14 @@ func (ss *scoreSet) persistOpenFiles() {
 		}
 		s.mu.Lock()
 		entries = append(entries, openFileEntry{
-			Path:         p,
-			Lily:         s.settings.Lily,
-			Format:       s.settings.WantFormat,
-			PublishTo:    s.settings.PublishTo,
-			Zoom:         s.settings.Zoom,
-			StretchToFit: s.settings.StretchToFit,
+			Path:          p,
+			Lily:          s.settings.Lily,
+			Format:        s.settings.WantFormat,
+			PublishTo:     s.settings.PublishTo,
+			Zoom:          s.settings.Zoom,
+			StretchToFit:  s.settings.StretchToFit,
+			Paging:        s.settings.Paging,
+			PageTurnAfter: s.settings.PageTurnAfter,
 		})
 		s.mu.Unlock()
 	}

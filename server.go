@@ -66,6 +66,7 @@ func (s *server) Mux() http.Handler {
 	mux.HandleFunc("/api/publish", s.handlePublishPath)
 	mux.HandleFunc("/api/publish/run", s.handlePublishRun)
 	mux.HandleFunc("/api/zoom", s.handleZoom)
+	mux.HandleFunc("/api/paging", s.handlePaging)
 	mux.HandleFunc("/debug/goroutines", handleDebugGoroutines)
 	mux.HandleFunc("/debug/log", handleDebugLog)
 	return mux
@@ -100,15 +101,17 @@ func handleDebugLog(w http.ResponseWriter, r *http.Request) {
 }
 
 type fileInfo struct {
-	Path         string `json:"path"`
-	Name         string `json:"name"`
-	Pages        int    `json:"pages"`
-	Error        string `json:"error,omitempty"`
-	Building     bool   `json:"building"`
-	Format       string `json:"format"` // "svg" or "pdf" - whichever this file was last (or is currently being) built with
-	Rev          int    `json:"rev"`    // bumped every build attempt, so the frontend can tell "a rebuild just finished" from "nothing changed" without diffing content
-	Zoom         int    `json:"zoom"`   // percentage; always normalized (never the raw 0 "unset" value - see score.zoomValue), so the frontend never needs its own default
-	StretchToFit bool   `json:"stretchToFit"`
+	Path          string `json:"path"`
+	Name          string `json:"name"`
+	Pages         int    `json:"pages"`
+	Error         string `json:"error,omitempty"`
+	Building      bool   `json:"building"`
+	Format        string `json:"format"` // "svg" or "pdf" - whichever this file was last (or is currently being) built with
+	Rev           int    `json:"rev"`    // bumped every build attempt, so the frontend can tell "a rebuild just finished" from "nothing changed" without diffing content
+	Zoom          int    `json:"zoom"`   // percentage; always normalized (never the raw 0 "unset" value - see score.zoomValue), so the frontend never needs its own default
+	StretchToFit  bool   `json:"stretchToFit"`
+	Paging        string `json:"paging"`        // "vertical" or "horizontal"; always normalized (never "" - see score.pagingValue)
+	PageTurnAfter string `json:"pageTurnAfter"` // "odd" or "even"; always normalized (never "" - see score.pageTurnAfterValue)
 }
 
 func (s *server) handleFiles(w http.ResponseWriter, r *http.Request) {
@@ -123,16 +126,26 @@ func (s *server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		if zoom <= 0 {
 			zoom = 100
 		}
+		paging := sc.settings.Paging
+		if paging == "" {
+			paging = "vertical"
+		}
+		pageTurnAfter := sc.settings.PageTurnAfter
+		if pageTurnAfter == "" {
+			pageTurnAfter = "odd"
+		}
 		out = append(out, fileInfo{
-			Path:         p,
-			Name:         filepath.Base(p),
-			Pages:        len(sc.pages),
-			Error:        sc.lastErr,
-			Building:     sc.building,
-			Format:       sc.format,
-			Rev:          sc.rev,
-			Zoom:         zoom,
-			StretchToFit: sc.settings.StretchToFit,
+			Path:          p,
+			Name:          filepath.Base(p),
+			Pages:         len(sc.pages),
+			Error:         sc.lastErr,
+			Building:      sc.building,
+			Format:        sc.format,
+			Rev:           sc.rev,
+			Zoom:          zoom,
+			StretchToFit:  sc.settings.StretchToFit,
+			Paging:        paging,
+			PageTurnAfter: pageTurnAfter,
 		})
 		sc.mu.Unlock()
 	}
@@ -480,6 +493,62 @@ func (s *server) handleZoom(w http.ResponseWriter, r *http.Request) {
 	}
 	sc.setZoom(req.Zoom)
 	sc.setStretchToFit(req.StretchToFit)
+	s.scores.persistOpenFiles()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handlePaging is the same dual-mode GET/POST pattern as handleZoom -
+// see https://github.com/skelterjohn/relily/issues/1. Pure view state
+// like zoom/publishTo: setting it doesn't rebuild or touch the render,
+// just what the next /api/files poll reports back (fileInfo.Paging/
+// PageTurnAfter), which is what the frontend actually lays pages out by.
+func (s *server) handlePaging(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		file := r.URL.Query().Get("file")
+		paging := s.scores.defaultPagingValue()
+		turnAfter := s.scores.defaultPageTurnAfterValue()
+		if file != "" {
+			if sc, ok := s.scores.get(file); ok {
+				paging = sc.pagingValue()
+				turnAfter = sc.pageTurnAfterValue()
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"paging": paging, "pageTurnAfter": turnAfter})
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		File          string `json:"file"`
+		Paging        string `json:"paging"`
+		PageTurnAfter string `json:"pageTurnAfter"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if req.File == "" {
+		s.scores.setDefaultPaging(req.Paging)
+		s.scores.setDefaultPageTurnAfter(req.PageTurnAfter)
+		if err := s.config.setPaging(req.Paging); err != nil {
+			log.Printf("saving default paging: %v", err)
+		}
+		if err := s.config.setPageTurnAfter(req.PageTurnAfter); err != nil {
+			log.Printf("saving default page-turn-after: %v", err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	sc, ok := s.scores.get(req.File)
+	if !ok {
+		http.Error(w, "unknown file", http.StatusNotFound)
+		return
+	}
+	sc.setPaging(req.Paging)
+	sc.setPageTurnAfter(req.PageTurnAfter)
 	s.scores.persistOpenFiles()
 	w.WriteHeader(http.StatusNoContent)
 }

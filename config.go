@@ -30,14 +30,16 @@ type lilypondVersion struct {
 // plus which one is active. Persisted to a JSON file so manually-added
 // versions and the active choice survive a restart.
 type docConfig struct {
-	mu           sync.Mutex
-	path         string
-	Versions     []lilypondVersion `json:"versions"`
-	Active       string            `json:"active"`
-	Format       string            `json:"format"`    // "svg" or "pdf" - output format, persisted alongside version choice
-	PublishTo    string            `json:"publishTo"` // default "publish to" folder for newly-opened files (see score.publishTo)
-	Zoom         int               `json:"zoom"`      // default zoom percentage for newly-opened files (see docSettings.Zoom); 0 means unset, normalized to 100 by zoomValue()
-	StretchToFit bool              `json:"stretchToFit"`
+	mu            sync.Mutex
+	path          string
+	Versions      []lilypondVersion `json:"versions"`
+	Active        string            `json:"active"`
+	Format        string            `json:"format"`    // "svg" or "pdf" - output format, persisted alongside version choice
+	PublishTo     string            `json:"publishTo"` // default "publish to" folder for newly-opened files (see score.publishTo)
+	Zoom          int               `json:"zoom"`      // default zoom percentage for newly-opened files (see docSettings.Zoom); 0 means unset, normalized to 100 by zoomValue()
+	StretchToFit  bool              `json:"stretchToFit"`
+	Paging        string            `json:"paging"`        // default paging for newly-opened files (see docSettings.Paging); "" means unset, normalized to "vertical" by pagingValue()
+	PageTurnAfter string            `json:"pageTurnAfter"` // "" means unset, normalized to "odd" by pageTurnAfterValue()
 }
 
 func configFilePath() (string, error) {
@@ -187,6 +189,38 @@ func (vc *docConfig) stretchToFitValue() bool {
 func (vc *docConfig) setStretchToFit(stretch bool) error {
 	vc.mu.Lock()
 	vc.StretchToFit = stretch
+	vc.mu.Unlock()
+	return vc.save()
+}
+
+func (vc *docConfig) pagingValue() string {
+	vc.mu.Lock()
+	defer vc.mu.Unlock()
+	if vc.Paging == "" {
+		return "vertical"
+	}
+	return vc.Paging
+}
+
+func (vc *docConfig) setPaging(paging string) error {
+	vc.mu.Lock()
+	vc.Paging = paging
+	vc.mu.Unlock()
+	return vc.save()
+}
+
+func (vc *docConfig) pageTurnAfterValue() string {
+	vc.mu.Lock()
+	defer vc.mu.Unlock()
+	if vc.PageTurnAfter == "" {
+		return "odd"
+	}
+	return vc.PageTurnAfter
+}
+
+func (vc *docConfig) setPageTurnAfter(after string) error {
+	vc.mu.Lock()
+	vc.PageTurnAfter = after
 	vc.mu.Unlock()
 	return vc.save()
 }

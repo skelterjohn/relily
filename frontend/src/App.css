@@ -727,13 +727,45 @@
   margin-top: 16px;
 }
 
+/* Horizontal paging (issue #1) - pages flow left-to-right in a single
+   row instead of stacking top-down. Deliberately flex-wrap: nowrap (the
+   default, stated explicitly here as documentation): pages that don't
+   all fit the current width must NOT reflow onto additional rows -
+   reported as actively wrong, since a page that's wrapped around is
+   visually indistinguishable from one that's just stacked vertically,
+   defeating the point of choosing horizontal paging at all. Instead
+   they overflow past the right edge and .viewer's own overflow:auto
+   (unchanged from vertical mode) turns that into a horizontal
+   scrollbar, same as it already does vertically. Bare .horizontal, not
+   scoped under .viewer: SVG mode applies it to .viewer directly (the
+   ref'd div *is* the page container there), but PdfPanel's canvases
+   live in a plain inner div one level below its own .viewer, so this
+   needs to work on either. The horizontal space between pages is each
+   page's own marginRight instead of a uniform column-gap, since that
+   needs to vary per-pair - bigger after a page ending a "spread," to
+   mark where you'd actually turn the page, rather than even gaps
+   between every page (see isSpreadEnd/PAGE_GAP/SPREAD_GAP in App.jsx).
+   margin-top: 0 cancels out .page + .page above, which would otherwise
+   also stack pages *within* the row. */
+.horizontal {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.horizontal .page {
+  margin-top: 0;
+}
+
 /* No max-width cap here (deliberately) - zoom means "render at exactly
-   this percentage of natural size," full stop, the same as PDF mode's
-   uncapped pageWidth. Capping it back down to the viewport at low
-   window widths would silently ignore whatever zoom the user actually
-   asked for; .viewer's own overflow:auto is what's supposed to handle a
-   page wider than the window, via a scrollbar, not a shrink. --zoom-
-   factor (set in App.jsx, 1 if unset) is what actually drives size. */
+   this percentage of natural size," full stop, the same baseline in
+   both paging modes (see the matching PdfPanel comment in App.jsx).
+   Capping it back down to the viewport at low window widths would
+   silently ignore whatever zoom the user actually asked for;
+   .viewer's own overflow:auto is what's supposed to handle a page
+   wider than the window, via a scrollbar, not a shrink or a wrap.
+   --zoom-factor (set in App.jsx, 1 if unset) is what actually drives
+   size. */
 .viewer svg {
   background: white;
   color: black;

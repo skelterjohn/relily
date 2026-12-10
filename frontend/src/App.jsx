@@ -585,6 +585,8 @@ export default function App() {
           rev={f.rev}
           zoom={f.zoom}
           stretchToFit={f.stretchToFit}
+          paging={f.paging}
+          pageTurnAfter={f.pageTurnAfter}
           docMenuOpen={docMenuOpenPath === f.path}
           onToggleDocMenu={() => toggleDocMenu(f.path)}
         />
@@ -837,6 +839,8 @@ function ScorePanel({
   rev,
   zoom,
   stretchToFit,
+  paging,
+  pageTurnAfter,
   docMenuOpen,
   onToggleDocMenu,
 }) {
@@ -868,7 +872,15 @@ function ScorePanel({
     content = <pre className="buildError">{error}</pre>
   } else if (format === 'pdf') {
     content = (
-      <PdfPanel path={path} rev={rev} building={building} zoom={zoom} stretchToFit={stretchToFit} />
+      <PdfPanel
+        path={path}
+        rev={rev}
+        building={building}
+        zoom={zoom}
+        stretchToFit={stretchToFit}
+        paging={paging}
+        pageTurnAfter={pageTurnAfter}
+      />
     )
   } else {
     // zoom: <factor>, not transform:scale - zoom affects actual layout
@@ -883,13 +895,25 @@ function ScorePanel({
     // App.css) - --zoom-factor is pinned to 1 in that case so the two
     // don't fight (zoom:1 is a no-op, leaving width:100% as the only
     // thing actually sizing it).
+    //
+    // Horizontal paging (issue #1): .viewer.horizontal switches to a
+    // single non-wrapping flex row (see App.css) - each page's own
+    // marginRight is the normal gap, except after a page ending a
+    // "spread" (isSpreadEnd), which gets a bigger one to mark where
+    // you'd actually turn the page.
+    const horizontal = paging === 'horizontal'
     content = (
-      <div className={'viewer' + (building ? ' building' : '')} ref={ref}>
+      <div className={'viewer' + (building ? ' building' : '') + (horizontal ? ' horizontal' : '')} ref={ref}>
         {(pages || []).map((p, i) => (
           <div
             className={'page' + (stretchToFit ? ' stretchToFit' : '')}
             key={i}
-            style={{ '--zoom-factor': stretchToFit ? 1 : (zoom || 100) / 100 }}
+            style={{
+              '--zoom-factor': stretchToFit ? 1 : (zoom || 100) / 100,
+              ...(horizontal && {
+                marginRight: isSpreadEnd(i + 1, pageTurnAfter) ? SPREAD_GAP : PAGE_GAP,
+              }),
+            }}
             dangerouslySetInnerHTML={{ __html: p }}
           />
         ))}
@@ -906,43 +930,51 @@ function ScorePanel({
 }
 
 // Renders a PDF page by page via pdf.js onto plain <canvas> elements,
-// stacked the same way SVG mode stacks its .page divs above - replaces
-// an earlier version that just pointed an <iframe> at Chromium's own
-// built-in PDF viewer. That worked, but being opaque meant no way to
-// control page layout at all, which is what's actually wanted
-// (https://github.com/skelterjohn/relily/issues/1) - pdf.js hands
-// rendering to us a page at a time instead. This pass is just the
-// plumbing to reproduce the same vertical stack on top of that; the
-// side-by-side/odd-even layout from that issue is a follow-up.
+// laid out the same way SVG mode lays out its .page divs above
+// (ScorePanel) - replaces an earlier version that just pointed an
+// <iframe> at Chromium's own built-in PDF viewer. That worked, but
+// being opaque meant no way to control page layout at all, which is
+// what's actually wanted (https://github.com/skelterjohn/relily/issues/1,
+// now built: see paging/pageTurnAfter) - pdf.js hands rendering to us a
+// page at a time instead.
 //
 // Pages are rendered imperatively into containerRef (not returned as
 // JSX) rather than kept in React state, since a <canvas> is a drawing
 // surface pdf.js paints into directly - there's no serializable "value"
 // for React to diff against on a re-render the way there is for the SVG
 // pages' HTML strings.
-function PdfPanel({ path, rev, building, zoom, stretchToFit }) {
+function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAfter }) {
   const containerRef = useRef(null)
   const [error, setError] = useState('')
   // Set by the main effect below to "re-render the already-loaded
-  // document at whatever size zoom/stretchToFit currently say" - a
-  // *separate* effect (after this component's definition) calls it
-  // whenever either changes, instead of those being dependencies of the
-  // main effect itself. They don't need pdf.js to redo any work the
-  // main effect does (fetching + parsing the PDF from scratch), only
-  // pdfDoc.getPage()+page.render() again at a new size - and
-  // ZoomField's range input fires on every tick of a drag, so refetching
-  // the whole document per tick would be real, avoidable waste.
+  // document at whatever size/layout zoom/stretchToFit/paging/
+  // pageTurnAfter currently say" - a *separate* effect (after this
+  // component's definition) calls it whenever any of them change,
+  // instead of those being dependencies of the main effect itself. They
+  // don't need pdf.js to redo any work the main effect does (fetching +
+  // parsing the PDF from scratch), only pdfDoc.getPage()+page.render()
+  // again at a new size/margin - and ZoomField's range input fires on
+  // every tick of a drag, so refetching the whole document per tick
+  // would be real, avoidable waste. (Changing just the margins for
+  // paging alone doesn't strictly need a re-render of the pixels too,
+  // but reusing this same path is simpler than a second one, and still
+  // far cheaper than reloading the document.)
   const rezoomRef = useRef(() => {})
   // renderPages() below is defined once per [path, rev] effect run, not
-  // once per render - so it can't just close over the zoom/stretchToFit
-  // *props* directly, or it'd keep reading whatever they were at that
-  // one moment forever, never seeing a later change. These refs track
-  // the latest values on every render instead, so renderPages() always
-  // reads current ones each time it's (re-)invoked via rezoomRef.
+  // once per render - so it can't just close over the zoom/stretchToFit/
+  // paging/pageTurnAfter *props* directly, or it'd keep reading whatever
+  // they were at that one moment forever, never seeing a later change.
+  // These refs track the latest values on every render instead, so
+  // renderPages() always reads current ones each time it's
+  // (re-)invoked via rezoomRef.
   const zoomRef = useRef(zoom)
   const stretchToFitRef = useRef(stretchToFit)
+  const pagingRef = useRef(paging)
+  const pageTurnAfterRef = useRef(pageTurnAfter)
   zoomRef.current = zoom
   stretchToFitRef.current = stretchToFit
+  pagingRef.current = paging
+  pageTurnAfterRef.current = pageTurnAfter
 
   useEffect(() => {
     setError('')
@@ -1028,15 +1060,20 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit }) {
       // keeps it crisp on HiDPI displays instead of just upscaling a
       // lower-res raster.
       //
-      // pageWidth itself: stretchToFit fills the container width exactly
-      // (the canvas equivalent of SVG mode's .page.stretchToFit svg);
-      // otherwise it's the page's own natural size (its PDF point width
-      // converted to CSS px at 96/in, matching how a browser renders an
-      // SVG's width="210mm" at its real physical size) scaled by the
-      // zoom percentage - deliberately *not* capped at displayWidth, so
-      // zooming in past 100% actually grows the page and lets .viewer's
-      // own overflow:auto scroll to it, the same as SVG mode's zoom:
-      // factor would.
+      // pageWidth's baseline (what "100% zoom" is relative to, and what
+      // stretchToFit uses directly in place of zoom) is the same
+      // regardless of paging: the page's own natural size (its PDF point
+      // width converted to CSS px at 96/in, matching how a browser
+      // renders an SVG's width="210mm" at its real physical size), with
+      // stretchToFit instead filling the full container width exactly.
+      // Horizontal paging doesn't get its own baseline - it only changes
+      // layout direction and inter-page spacing (see the marginRight
+      // logic below); pages that don't all fit in a single row scroll
+      // via .viewer's own overflow:auto instead of shrinking or
+      // wrapping (see .horizontal in App.css). None of this is capped at
+      // displayWidth: zooming in past 100% should actually grow the
+      // page and let that scrolling happen, not get silently clamped
+      // back down to whatever already fits.
       const dpr = window.devicePixelRatio || 1
       const canvases = []
       for (let n = 1; n <= pdfDoc.numPages; n++) {
@@ -1044,9 +1081,7 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit }) {
         if (cancelled || myGeneration !== generation) return
         const baseViewport = page.getViewport({ scale: 1 })
         const naturalWidth = baseViewport.width * (96 / 72)
-        const pageWidth = stretchToFitRef.current
-          ? displayWidth
-          : naturalWidth * ((zoomRef.current || 100) / 100)
+        const pageWidth = stretchToFitRef.current ? displayWidth : naturalWidth * ((zoomRef.current || 100) / 100)
         const viewport = page.getViewport({ scale: (pageWidth / baseViewport.width) * dpr })
 
         const canvas = document.createElement('canvas')
@@ -1055,6 +1090,15 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit }) {
         canvas.height = viewport.height
         canvas.style.width = pageWidth + 'px'
         canvas.style.height = viewport.height / dpr + 'px'
+        // Horizontal paging (issue #1) - see isSpreadEnd's own comment.
+        // The container's own .horizontal class (applied in the JSX
+        // return below) switches it to a single non-wrapping flex row;
+        // this is the per-page spacing within that row, bigger after a
+        // page ending a "spread" to mark where you'd actually turn the
+        // page.
+        if (pagingRef.current === 'horizontal') {
+          canvas.style.marginRight = (isSpreadEnd(n, pageTurnAfterRef.current) ? SPREAD_GAP : PAGE_GAP) + 'px'
+        }
 
         const task = page.render({ canvasContext: canvas.getContext('2d'), viewport })
         activeRenderTask = task
@@ -1114,7 +1158,7 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit }) {
 
     rezoomRef.current = () => {
       if (!pdfDoc) return
-      lastRenderedWidth = null // force a render even though displayWidth hasn't changed - rendered size depends on zoom/stretchToFit too now, not just width
+      lastRenderedWidth = null // force a render even though displayWidth hasn't changed - rendered size/layout depends on zoom/stretchToFit/paging/pageTurnAfter too now, not just width
       runRenderPages()
     }
 
@@ -1139,14 +1183,18 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit }) {
   }, [path, rev])
 
   // See rezoomRef's own comment: re-renders the already-loaded document
-  // at the new size instead of fetching+parsing it over again.
+  // at the new size/layout instead of fetching+parsing it over again.
   useEffect(() => {
     rezoomRef.current()
-  }, [zoom, stretchToFit])
+  }, [zoom, stretchToFit, paging, pageTurnAfter])
 
   return (
     <div className={'viewer' + (building ? ' building' : '')}>
-      {error ? <pre className="buildError">{error}</pre> : <div ref={containerRef} />}
+      {error ? (
+        <pre className="buildError">{error}</pre>
+      ) : (
+        <div ref={containerRef} className={paging === 'horizontal' ? 'horizontal' : undefined} />
+      )}
     </div>
   )
 }
@@ -1257,6 +1305,23 @@ function fileQuery(filePath) {
 function withFile(filePath, body) {
   return filePath ? { file: filePath, ...body } : body
 }
+
+// Whether page n (1-based) ends a "spread" in horizontal paging mode -
+// where the extra gap goes, marking where you'd actually turn the page
+// (see ScorePanel/PdfPanel's paging/pageTurnAfter props,
+// https://github.com/skelterjohn/relily/issues/1). "odd" means spreads
+// are {1} alone (like a cover/title page), {2,3}, {4,5}, ... - a turn
+// after every odd page. "even" means spreads are {1,2}, {3,4}, ... -
+// pairs from the start, a turn after every even page.
+function isSpreadEnd(n, pageTurnAfter) {
+  return pageTurnAfter === 'even' ? n % 2 === 0 : n % 2 === 1
+}
+
+// How much extra space (beyond the normal gap) marks a spread boundary
+// in horizontal paging mode - shared by both SVG and PDF rendering so
+// the two formats read the same way at a glance.
+const PAGE_GAP = 16
+const SPREAD_GAP = 40
 
 // A two-way toggle for the output format builds use - either *this one
 // file*'s (filePath given, from the per-document menu) or the shared
@@ -1437,6 +1502,7 @@ function SettingsFields({ filePath }) {
       {error && <div className="modalError">{error}</div>}
       <PublishField filePath={filePath} />
       <ZoomField filePath={filePath} />
+      <PagingField filePath={filePath} />
     </>
   )
 }
@@ -1604,6 +1670,87 @@ function ZoomField({ filePath }) {
         <input type="checkbox" checked={stretchToFit} onChange={toggleStretch} />
         Stretch to fit
       </label>
+    </div>
+  )
+}
+
+// Vertical/horizontal paging, with the odd/even page-turn setting for
+// horizontal (https://github.com/skelterjohn/relily/issues/1) - same
+// dual-mode filePath present/absent pattern, pure view state like
+// ZoomField right above. The "page turn after" toggle only renders in
+// horizontal mode, since it's meaningless (nothing to pair into spreads)
+// in vertical mode.
+function PagingField({ filePath }) {
+  const [paging, setPaging] = useState('vertical')
+  const [pageTurnAfter, setPageTurnAfter] = useState('odd')
+
+  useEffect(() => {
+    fetch('/api/paging' + fileQuery(filePath))
+      .then((res) => res.json())
+      .then((data) => {
+        setPaging(data.paging || 'vertical')
+        setPageTurnAfter(data.pageTurnAfter || 'odd')
+      })
+  }, [filePath])
+
+  async function save(nextPaging, nextTurnAfter) {
+    await fetch('/api/paging', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(withFile(filePath, { paging: nextPaging, pageTurnAfter: nextTurnAfter })),
+    })
+  }
+
+  function choosePaging(next) {
+    if (next === paging) return
+    setPaging(next)
+    save(next, pageTurnAfter)
+  }
+
+  function chooseTurnAfter(next) {
+    if (next === pageTurnAfter) return
+    setPageTurnAfter(next)
+    save(paging, next)
+  }
+
+  return (
+    <div className="zoomField">
+      <div className="fieldLabel">Paging</div>
+      <div className="formatToggle">
+        <div
+          className={'formatOption' + (paging === 'vertical' ? ' active' : '')}
+          onClick={() => choosePaging('vertical')}
+        >
+          Vertical
+        </div>
+        <div
+          className={'formatOption' + (paging === 'horizontal' ? ' active' : '')}
+          onClick={() => choosePaging('horizontal')}
+        >
+          Horizontal
+        </div>
+      </div>
+      {paging === 'horizontal' && (
+        <>
+          <div className="fieldLabel">Page turn after</div>
+          <div className="formatToggle">
+            <div
+              className={'formatOption' + (pageTurnAfter === 'odd' ? ' active' : '')}
+              onClick={() => chooseTurnAfter('odd')}
+              title="A lone page 1, then pairs: 2-3, 4-5, ..."
+            >
+              Odd
+            </div>
+            <div
+              className={'formatOption' + (pageTurnAfter === 'even' ? ' active' : '')}
+              onClick={() => chooseTurnAfter('even')}
+              title="Pairs from the start: 1-2, 3-4, ..."
+            >
+              Even
+            </div>
+          </div>
+        </>
+      )}
     </div>
   )
 }
