@@ -755,6 +755,16 @@
 
 .horizontal .page {
   margin-top: 0;
+  /* Flex items shrink below their own specified size by default
+     (flex-shrink: 1) to avoid overflowing their row - exactly the
+     wrapping-flavored "shrink instead of scroll" behavior the comment
+     above says this layout deliberately avoids. Without this, a page
+     sized to the *full* viewer width/height under stretch-to-fit (see
+     ScorePanel's viewerSize/PdfPanel's displayWidth/displayHeight)
+     would get squashed down to fit alongside its neighbors in the row
+     instead of each one getting its own full-size slot to scroll
+     between. */
+  flex-shrink: 0;
 }
 
 /* No max-width cap here (deliberately) - zoom means "render at exactly
@@ -773,22 +783,27 @@
 }
 
 /* Overrides the SVG's own physical-unit natural size entirely (e.g.
-   width="210mm") rather than scaling it - see ZoomField/PdfPanel's zoom
-   prop. Higher specificity than .viewer svg (two classes, not one) so
-   it doesn't need !important.
-   height: auto matters just as much as width: 100% here - the SVG also
-   carries its own fixed height="297mm" (or similar) attribute, and
-   without overriding that too, the default preserveAspectRatio scales
-   the whole viewBox to fit *that* unchanged height instead of the new
-   width: the box (and its white background) stretches, but every
-   element drawn inside stays pinned at its original size. auto lets the
-   browser derive the height from the intrinsic aspect ratio against the
-   new width instead, so both scale together uniformly - the same
-   uniform scale PDF mode already gets for free from pdf.js's own
-   viewport (one scale factor, not a separate width and height). */
+   width="210mm"/height="297mm") rather than scaling it - see ZoomField/
+   PdfPanel's zoom prop. Higher specificity than .viewer svg (two
+   classes, not one) so it doesn't need !important.
+   Both width AND height 100% (of .page, which App.jsx sizes explicitly
+   to the measured viewer box in stretchToFit mode - see ScorePanel's
+   viewerSize) rather than height:auto: the point of stretch-to-fit is
+   "the whole page visible at once," scaled so whichever dimension is
+   the tighter fit exactly fills the viewer and the other has room to
+   spare - not "fill the width and let height run off the bottom
+   needing a scroll," which is what height:auto here would do whenever
+   the viewer is wider (relative to its height) than the page itself.
+   Making both dimensions 100% of an *already letterbox-shaped* box
+   instead lets the svg's own default preserveAspectRatio="xMidYMid
+   meet" (untouched - nothing here overrides it) do the actual fitting:
+   it scales its content uniformly to fit within this box and centers
+   it, leaving blank space on whichever side doesn't need all of it -
+   no need to know each page's own aspect ratio up in App.jsx to decide
+   which dimension is the constraint. */
 .page.stretchToFit svg {
   width: 100%;
-  height: auto;
+  height: 100%;
 }
 
 /* display: block so there's no inline-element baseline gap below it (the

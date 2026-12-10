@@ -845,6 +845,10 @@ function ScorePanel({
   onToggleDocMenu,
 }) {
   const ref = useRef(null)
+  // Stretch-to-fit's actual target size: see this component's other
+  // useEffect below and the matching PdfPanel comment on stretchToFitRef's
+  // use. Null until the first measurement lands (nothing to apply yet).
+  const [viewerSize, setViewerSize] = useState(null)
 
   useEffect(() => {
     const el = ref.current
@@ -866,6 +870,36 @@ function ScorePanel({
       for (const [a, handler] of bound) a.removeEventListener('click', handler)
     }
   }, [pages, format])
+
+  // Stretch-to-fit means "the whole page visible at once" - scaled so
+  // *one* dimension exactly fills the viewer and the other has room to
+  // spare, not "fill the width and let height run off the bottom." That
+  // needs an actual target box in pixels to scale each page's own
+  // (possibly different) aspect ratio against - .viewer's own clientWidth/
+  // clientHeight, which (thanks to flex:1 1 auto + min-height:0 + its own
+  // overflow:auto in App.css) reflects the space available from its flex
+  // parent regardless of how tall the stacked pages inside it are, not the
+  // content's own height - so there's no feedback loop from measuring it.
+  // Applied as explicit pixel width/height on each .page div below, with
+  // .page.stretchToFit svg (App.css) set to 100%/100% rather than
+  // 100%/auto so the svg's own default preserveAspectRatio="xMidYMid
+  // meet" does the actual letterboxing - no need to know each page's own
+  // aspect ratio here at all.
+  useEffect(() => {
+    const el = ref.current
+    if (!el || format === 'pdf') return
+    function measure() {
+      const style = getComputedStyle(el)
+      const width = el.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0')
+      const height = el.clientHeight - parseFloat(style.paddingTop || '0') - parseFloat(style.paddingBottom || '0')
+      if (width <= 0 || height <= 0) return
+      setViewerSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [format])
 
   let content
   if (error) {
@@ -893,8 +927,12 @@ function ScorePanel({
     // of how that DOM was built. stretchToFit overrides the SVG's own
     // physical-unit natural size instead (.page.stretchToFit svg in
     // App.css) - --zoom-factor is pinned to 1 in that case so the two
-    // don't fight (zoom:1 is a no-op, leaving width:100% as the only
-    // thing actually sizing it).
+    // don't fight (zoom:1 is a no-op, leaving width/height as the only
+    // thing actually sizing it). The explicit width/height themselves
+    // come from viewerSize (see the measuring effect above) - without
+    // them .page's height would default to auto (content height), and
+    // the svg's own aspect-ratio letterboxing (.page.stretchToFit svg's
+    // width/height:100% in App.css) has nothing to letterbox *within*.
     //
     // Horizontal paging (issue #1): .viewer.horizontal switches to a
     // single non-wrapping flex row (see App.css) - each page's own
@@ -910,6 +948,7 @@ function ScorePanel({
             key={i}
             style={{
               '--zoom-factor': stretchToFit ? 1 : (zoom || 100) / 100,
+              ...(stretchToFit && viewerSize && { width: viewerSize.width, height: viewerSize.height }),
               ...(horizontal && {
                 marginRight: isSpreadEnd(i + 1, pageTurnAfter) ? SPREAD_GAP : PAGE_GAP,
               }),
@@ -944,7 +983,16 @@ function ScorePanel({
 // for React to diff against on a re-render the way there is for the SVG
 // pages' HTML strings.
 function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAfter }) {
+  // containerRef is the canvases' plain wrapper div, one level inside the
+  // actual .viewer (viewerRef) - see the return JSX below. Its own size
+  // isn't reliable for *height* (block/flex default height is its
+  // content's height, i.e. however tall the canvases themselves already
+  // are - circular for sizing those same canvases), only width (which
+  // does inherit .viewer's content width via normal block/flex layout) -
+  // so stretch-to-fit's target box is measured from viewerRef instead,
+  // same reasoning as ScorePanel's viewerSize for SVG mode.
   const containerRef = useRef(null)
+  const viewerRef = useRef(null)
   const [error, setError] = useState('')
   // Set by the main effect below to "re-render the already-loaded
   // document at whatever size/layout zoom/stretchToFit/paging/
@@ -979,9 +1027,10 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
   useEffect(() => {
     setError('')
     const container = containerRef.current
+    const viewerEl = viewerRef.current
     // rev starts at 0 before any build has finished - nothing to show yet,
     // same as an empty pages array in SVG mode.
-    if (!container || !(rev > 0)) return
+    if (!container || !viewerEl || !(rev > 0)) return
 
     let cancelled = false
     let pdfDoc = null
@@ -1016,9 +1065,14 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
     // re-triggering the resize observer below, which re-renders narrower,
     // which can shrink the height back under the overflow threshold,
     // removing the scrollbar, growing the width back - forever. Skipping
-    // a render when the width hasn't actually changed breaks that cycle
-    // regardless of what's driving it.
-    let lastRenderedWidth = null
+    // a render when neither dimension has actually changed breaks that
+    // cycle regardless of what's driving it. (Height joined width here
+    // once stretch-to-fit started needing it too, below - .viewer's own
+    // clientHeight doesn't suffer the same circularity width does, since
+    // overflow:auto + min-height:0 keep it independent of the canvases'
+    // own height, but it still needs the same dedup against firing a
+    // render for a no-op ResizeObserver callback.)
+    let lastRenderedSize = null
 
     // Deferred (setTimeout 0) and wrapped in try/catch purely as
     // defense in depth - cheap insurance against some synchronous
@@ -1046,12 +1100,20 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
     }
 
     async function renderPages() {
-      const style = getComputedStyle(container)
+      const style = getComputedStyle(viewerEl)
       const displayWidth =
-        container.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0')
-      if (displayWidth <= 0) return
-      if (lastRenderedWidth !== null && Math.abs(displayWidth - lastRenderedWidth) < 1) return
-      lastRenderedWidth = displayWidth
+        viewerEl.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0')
+      const displayHeight =
+        viewerEl.clientHeight - parseFloat(style.paddingTop || '0') - parseFloat(style.paddingBottom || '0')
+      if (displayWidth <= 0 || displayHeight <= 0) return
+      if (
+        lastRenderedSize !== null &&
+        Math.abs(displayWidth - lastRenderedSize.width) < 1 &&
+        Math.abs(displayHeight - lastRenderedSize.height) < 1
+      ) {
+        return
+      }
+      lastRenderedSize = { width: displayWidth, height: displayHeight }
 
       const myGeneration = ++generation
 
@@ -1060,20 +1122,30 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
       // keeps it crisp on HiDPI displays instead of just upscaling a
       // lower-res raster.
       //
-      // pageWidth's baseline (what "100% zoom" is relative to, and what
-      // stretchToFit uses directly in place of zoom) is the same
-      // regardless of paging: the page's own natural size (its PDF point
-      // width converted to CSS px at 96/in, matching how a browser
-      // renders an SVG's width="210mm" at its real physical size), with
-      // stretchToFit instead filling the full container width exactly.
-      // Horizontal paging doesn't get its own baseline - it only changes
+      // pageWidth's baseline (what "100% zoom" is relative to) is the
+      // page's own natural size (its PDF point width converted to CSS px
+      // at 96/in, matching how a browser renders an SVG's width="210mm"
+      // at its real physical size) - the same regardless of paging:
+      // horizontal paging doesn't get its own baseline, it only changes
       // layout direction and inter-page spacing (see the marginRight
       // logic below); pages that don't all fit in a single row scroll
-      // via .viewer's own overflow:auto instead of shrinking or
-      // wrapping (see .horizontal in App.css). None of this is capped at
-      // displayWidth: zooming in past 100% should actually grow the
-      // page and let that scrolling happen, not get silently clamped
-      // back down to whatever already fits.
+      // via .viewer's own overflow:auto instead of shrinking or wrapping
+      // (see .horizontal in App.css).
+      //
+      // stretchToFit means "the whole page visible at once" - scaled so
+      // whichever of width/height is the *tighter* fit against the
+      // viewer exactly fills it, the other side left with room to
+      // spare, not "fill the width and let height run off needing a
+      // scroll" (the previous, simpler behavior - reported as wrong: a
+      // portrait page in a wide-but-short window would blow right past
+      // the bottom edge). min() picks whichever ratio is smaller, i.e.
+      // the more constraining dimension; the other dimension's own
+      // scaled size then comes out under displayWidth/displayHeight
+      // for free, same scale applied to both. None of this is capped at
+      // displayWidth/Height for the non-stretchToFit, zoomed case:
+      // zooming in past 100% should actually grow the page and let that
+      // scrolling happen, not get silently clamped back down to
+      // whatever already fits.
       const dpr = window.devicePixelRatio || 1
       const canvases = []
       for (let n = 1; n <= pdfDoc.numPages; n++) {
@@ -1081,7 +1153,14 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
         if (cancelled || myGeneration !== generation) return
         const baseViewport = page.getViewport({ scale: 1 })
         const naturalWidth = baseViewport.width * (96 / 72)
-        const pageWidth = stretchToFitRef.current ? displayWidth : naturalWidth * ((zoomRef.current || 100) / 100)
+        const naturalHeight = baseViewport.height * (96 / 72)
+        let pageWidth
+        if (stretchToFitRef.current) {
+          const fitScale = Math.min(displayWidth / naturalWidth, displayHeight / naturalHeight)
+          pageWidth = naturalWidth * fitScale
+        } else {
+          pageWidth = naturalWidth * ((zoomRef.current || 100) / 100)
+        }
         const viewport = page.getViewport({ scale: (pageWidth / baseViewport.width) * dpr })
 
         const canvas = document.createElement('canvas')
@@ -1143,11 +1222,15 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
           }
           pdfDoc = doc
           runRenderPages()
-          // Re-fits all pages to the new width - e.g. the window being
+          // Re-fits all pages to the new size - e.g. the window being
           // resized, or the resize grip (see App's startResize) being
-          // dragged.
+          // dragged. Observes viewerEl, not container: container's own
+          // height doesn't track the viewer's available height (see its
+          // own comment above), so a resize that only changes height
+          // (not width) would go unnoticed if this watched container
+          // instead.
           resizeObserver = new ResizeObserver(() => runRenderPages())
-          resizeObserver.observe(container)
+          resizeObserver.observe(viewerEl)
         })
         .catch((err) => {
           if (!cancelled) setError(err.message || String(err))
@@ -1158,7 +1241,7 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
 
     rezoomRef.current = () => {
       if (!pdfDoc) return
-      lastRenderedWidth = null // force a render even though displayWidth hasn't changed - rendered size/layout depends on zoom/stretchToFit/paging/pageTurnAfter too now, not just width
+      lastRenderedSize = null // force a render even though the measured size hasn't changed - rendered size/layout depends on zoom/stretchToFit/paging/pageTurnAfter too, not just the viewer's own size
       runRenderPages()
     }
 
@@ -1189,7 +1272,7 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
   }, [zoom, stretchToFit, paging, pageTurnAfter])
 
   return (
-    <div className={'viewer' + (building ? ' building' : '')}>
+    <div className={'viewer' + (building ? ' building' : '')} ref={viewerRef}>
       {error ? (
         <pre className="buildError">{error}</pre>
       ) : (
