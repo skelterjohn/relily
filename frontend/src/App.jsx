@@ -912,24 +912,34 @@ function PdfPanel({ path, rev, building }) {
 
       const myGeneration = ++generation
 
-      // Rendered at displayWidth * devicePixelRatio, then scaled back down
-      // to displayWidth via the canvas' own CSS size - fitting the page to
-      // the container's width the same way SVG mode's max-width:100% does,
+      // Rendered at pageWidth * devicePixelRatio, then scaled back down to
+      // pageWidth via the canvas' own CSS size - fitting the page to the
+      // container's width the same way SVG mode's max-width:100% does,
       // just needing the extra DPR factor so it stays crisp on HiDPI
       // displays instead of just upscaling a lower-res raster.
+      //
+      // pageWidth itself is capped at the page's own natural size (its
+      // PDF point width converted to CSS px at 96/in, matching how a
+      // browser renders an SVG's width="210mm" at its real physical size
+      // rather than stretching it) - same cap SVG mode already gets for
+      // free from max-width:100% plus its root <svg>'s own physical
+      // width/height, which this has to do by hand since a canvas has no
+      // equivalent intrinsic size of its own to fall back on.
       const dpr = window.devicePixelRatio || 1
       const canvases = []
       for (let n = 1; n <= pdfDoc.numPages; n++) {
         const page = await pdfDoc.getPage(n)
         if (cancelled || myGeneration !== generation) return
         const baseViewport = page.getViewport({ scale: 1 })
-        const viewport = page.getViewport({ scale: (displayWidth / baseViewport.width) * dpr })
+        const naturalWidth = baseViewport.width * (96 / 72)
+        const pageWidth = Math.min(displayWidth, naturalWidth)
+        const viewport = page.getViewport({ scale: (pageWidth / baseViewport.width) * dpr })
 
         const canvas = document.createElement('canvas')
         canvas.className = 'page pdfPage'
         canvas.width = viewport.width
         canvas.height = viewport.height
-        canvas.style.width = displayWidth + 'px'
+        canvas.style.width = pageWidth + 'px'
         canvas.style.height = viewport.height / dpr + 'px'
 
         await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
