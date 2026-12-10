@@ -31,12 +31,12 @@ var distFS embed.FS
 // trivially robust and just as responsive at this scale.
 type server struct {
 	scores   *scoreSet
-	versions *versionConfig
+	config   *docConfig
 	watchDir func(string) error // set by main() once the watcher exists
 }
 
-func newServer(scores *scoreSet, versions *versionConfig) *server {
-	return &server{scores: scores, versions: versions}
+func newServer(scores *scoreSet, config *docConfig) *server {
+	return &server{scores: scores, config: config}
 }
 
 // Mux builds the handler once - used both as the Wails window's
@@ -65,6 +65,7 @@ func (s *server) Mux() http.Handler {
 	mux.HandleFunc("/api/defaults/apply-all", s.handleDefaultsApplyAll)
 	mux.HandleFunc("/api/publish", s.handlePublishPath)
 	mux.HandleFunc("/api/publish/run", s.handlePublishRun)
+	mux.HandleFunc("/api/zoom", s.handleZoom)
 	mux.HandleFunc("/debug/goroutines", handleDebugGoroutines)
 	mux.HandleFunc("/debug/log", handleDebugLog)
 	return mux
@@ -99,13 +100,15 @@ func handleDebugLog(w http.ResponseWriter, r *http.Request) {
 }
 
 type fileInfo struct {
-	Path     string `json:"path"`
-	Name     string `json:"name"`
-	Pages    int    `json:"pages"`
-	Error    string `json:"error,omitempty"`
-	Building bool   `json:"building"`
-	Format   string `json:"format"` // "svg" or "pdf" - whichever this file was last (or is currently being) built with
-	Rev      int    `json:"rev"`    // bumped every build attempt, so the frontend can tell "a rebuild just finished" from "nothing changed" without diffing content
+	Path         string `json:"path"`
+	Name         string `json:"name"`
+	Pages        int    `json:"pages"`
+	Error        string `json:"error,omitempty"`
+	Building     bool   `json:"building"`
+	Format       string `json:"format"` // "svg" or "pdf" - whichever this file was last (or is currently being) built with
+	Rev          int    `json:"rev"`    // bumped every build attempt, so the frontend can tell "a rebuild just finished" from "nothing changed" without diffing content
+	Zoom         int    `json:"zoom"`   // percentage; always normalized (never the raw 0 "unset" value - see score.zoomValue), so the frontend never needs its own default
+	StretchToFit bool   `json:"stretchToFit"`
 }
 
 func (s *server) handleFiles(w http.ResponseWriter, r *http.Request) {
@@ -116,14 +119,20 @@ func (s *server) handleFiles(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		sc.mu.Lock()
+		zoom := sc.settings.Zoom
+		if zoom <= 0 {
+			zoom = 100
+		}
 		out = append(out, fileInfo{
-			Path:     p,
-			Name:     filepath.Base(p),
-			Pages:    len(sc.pages),
-			Error:    sc.lastErr,
-			Building: sc.building,
-			Format:   sc.format,
-			Rev:      sc.rev,
+			Path:         p,
+			Name:         filepath.Base(p),
+			Pages:        len(sc.pages),
+			Error:        sc.lastErr,
+			Building:     sc.building,
+			Format:       sc.format,
+			Rev:          sc.rev,
+			Zoom:         zoom,
+			StretchToFit: sc.settings.StretchToFit,
 		})
 		sc.mu.Unlock()
 	}
@@ -321,7 +330,7 @@ func (s *server) switchFormatAndRebuild(file, format string) {
 // handleDefaultsApplyAll for pushing it onto them explicitly).
 func (s *server) setDefaultFormat(format string) {
 	s.scores.setDefaultFormat(format)
-	if err := s.versions.setFormat(format); err != nil {
+	if err := s.config.setFormat(format); err != nil {
 		log.Printf("saving default output format: %v", err)
 	}
 }
@@ -401,7 +410,7 @@ func (s *server) handlePublishPath(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.File == "" {
 		s.scores.setDefaultPublishTo(req.Path)
-		if err := s.versions.setPublishTo(req.Path); err != nil {
+		if err := s.config.setPublishTo(req.Path); err != nil {
 			log.Printf("saving default publish destination: %v", err)
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -413,6 +422,64 @@ func (s *server) handlePublishPath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sc.setPublishTo(req.Path)
+	s.scores.persistOpenFiles()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleZoom is the same dual-mode GET/POST pattern as the others above -
+// without ?file= reads/writes the shared default, naming a file
+// reads/writes that one document's own setting instead. Like publishTo,
+// zoom/stretchToFit are pure view state: setting them doesn't rebuild or
+// touch the render at all, just what's reported back on the next
+// /api/files poll (see fileInfo.Zoom/StretchToFit), which is what the
+// frontend actually draws by.
+func (s *server) handleZoom(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		file := r.URL.Query().Get("file")
+		zoom := s.scores.defaultZoomValue()
+		stretch := s.scores.defaultStretchToFitValue()
+		if file != "" {
+			if sc, ok := s.scores.get(file); ok {
+				zoom = sc.zoomValue()
+				stretch = sc.stretchToFitValue()
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"zoom": zoom, "stretchToFit": stretch})
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		File         string `json:"file"`
+		Zoom         int    `json:"zoom"`
+		StretchToFit bool   `json:"stretchToFit"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if req.File == "" {
+		s.scores.setDefaultZoom(req.Zoom)
+		s.scores.setDefaultStretchToFit(req.StretchToFit)
+		if err := s.config.setZoom(req.Zoom); err != nil {
+			log.Printf("saving default zoom: %v", err)
+		}
+		if err := s.config.setStretchToFit(req.StretchToFit); err != nil {
+			log.Printf("saving default stretch-to-fit: %v", err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	sc, ok := s.scores.get(req.File)
+	if !ok {
+		http.Error(w, "unknown file", http.StatusNotFound)
+		return
+	}
+	sc.setZoom(req.Zoom)
+	sc.setStretchToFit(req.StretchToFit)
 	s.scores.persistOpenFiles()
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -461,7 +528,7 @@ func (s *server) handleLilypondList(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(lilypondListResponse{
-		Versions: s.versions.list(),
+		Versions: s.config.list(),
 		Active:   active,
 	})
 }
@@ -487,7 +554,7 @@ func (s *server) switchVersionAndRebuild(file, lilyPath string) {
 // open immediately.
 func (s *server) setDefaultLily(path string) {
 	s.scores.setDefaultLily(path)
-	if err := s.versions.setActive(path); err != nil {
+	if err := s.config.setActive(path); err != nil {
 		log.Printf("saving default lilypond version: %v", err)
 	}
 }
@@ -537,7 +604,7 @@ func (s *server) handleLilypondAdd(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "need a lilypond path", http.StatusBadRequest)
 		return
 	}
-	v, err := s.versions.add(req.Path)
+	v, err := s.config.add(req.Path)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

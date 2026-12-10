@@ -13,22 +13,31 @@ import (
 	"time"
 )
 
+// This file holds relily's one persisted app-wide config file
+// (%AppData%\relily\config.json, see configFilePath) - known LilyPond
+// installs and which one is active, plus the shared defaults a newly-opened
+// file's own settings start from (format, publish destination, zoom, ...;
+// see docSettings in lilypond.go). Named for that broader scope, not just
+// the LilyPond-version tracking it started out as.
+
 // lilypondVersion is one known LilyPond install.
 type lilypondVersion struct {
 	Label string `json:"label"`
 	Path  string `json:"path"`
 }
 
-// versionConfig is the persisted (and live) set of known LilyPond installs,
+// docConfig is the persisted (and live) set of known LilyPond installs,
 // plus which one is active. Persisted to a JSON file so manually-added
 // versions and the active choice survive a restart.
-type versionConfig struct {
-	mu        sync.Mutex
-	path      string
-	Versions  []lilypondVersion `json:"versions"`
-	Active    string            `json:"active"`
-	Format    string            `json:"format"`    // "svg" or "pdf" - output format, persisted alongside version choice
-	PublishTo string            `json:"publishTo"` // default "publish to" folder for newly-opened files (see score.publishTo)
+type docConfig struct {
+	mu           sync.Mutex
+	path         string
+	Versions     []lilypondVersion `json:"versions"`
+	Active       string            `json:"active"`
+	Format       string            `json:"format"`    // "svg" or "pdf" - output format, persisted alongside version choice
+	PublishTo    string            `json:"publishTo"` // default "publish to" folder for newly-opened files (see score.publishTo)
+	Zoom         int               `json:"zoom"`      // default zoom percentage for newly-opened files (see docSettings.Zoom); 0 means unset, normalized to 100 by zoomValue()
+	StretchToFit bool              `json:"stretchToFit"`
 }
 
 func configFilePath() (string, error) {
@@ -39,15 +48,15 @@ func configFilePath() (string, error) {
 	return filepath.Join(dir, "relily", "config.json"), nil
 }
 
-// newVersionConfig loads the persisted config (if any), auto-discovers
+// newDocConfig loads the persisted config (if any), auto-discovers
 // installs if none are known yet, and resolves which one is active -
 // explicit always wins and is added to the list if it wasn't already there.
-func newVersionConfig(explicit string) (*versionConfig, error) {
+func newDocConfig(explicit string) (*docConfig, error) {
 	path, err := configFilePath()
 	if err != nil {
 		return nil, err
 	}
-	vc := &versionConfig{path: path}
+	vc := &docConfig{path: path}
 	if b, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(b, vc) // best effort; fall through to discovery if empty/malformed
 	}
@@ -79,7 +88,7 @@ func newVersionConfig(explicit string) (*versionConfig, error) {
 	return vc, nil
 }
 
-func (vc *versionConfig) has(path string) bool {
+func (vc *docConfig) has(path string) bool {
 	for _, v := range vc.Versions {
 		if v.Path == path {
 			return true
@@ -88,7 +97,7 @@ func (vc *versionConfig) has(path string) bool {
 	return false
 }
 
-func (vc *versionConfig) save() error {
+func (vc *docConfig) save() error {
 	vc.mu.Lock()
 	defer vc.mu.Unlock()
 	b, err := json.MarshalIndent(vc, "", "  ")
@@ -101,7 +110,7 @@ func (vc *versionConfig) save() error {
 	return os.WriteFile(vc.path, b, 0o644)
 }
 
-func (vc *versionConfig) list() []lilypondVersion {
+func (vc *docConfig) list() []lilypondVersion {
 	vc.mu.Lock()
 	defer vc.mu.Unlock()
 	out := make([]lilypondVersion, len(vc.Versions))
@@ -109,7 +118,7 @@ func (vc *versionConfig) list() []lilypondVersion {
 	return out
 }
 
-func (vc *versionConfig) activePath() string {
+func (vc *docConfig) activePath() string {
 	vc.mu.Lock()
 	defer vc.mu.Unlock()
 	return vc.Active
@@ -118,35 +127,66 @@ func (vc *versionConfig) activePath() string {
 // setActive marks path as active. It does not validate that path is known -
 // callers that got the path from add() or the discovered/known list are
 // already covered.
-func (vc *versionConfig) setActive(path string) error {
+func (vc *docConfig) setActive(path string) error {
 	vc.mu.Lock()
 	vc.Active = path
 	vc.mu.Unlock()
 	return vc.save()
 }
 
-func (vc *versionConfig) formatValue() string {
+func (vc *docConfig) formatValue() string {
 	vc.mu.Lock()
 	defer vc.mu.Unlock()
 	return vc.Format
 }
 
-func (vc *versionConfig) setFormat(format string) error {
+func (vc *docConfig) setFormat(format string) error {
 	vc.mu.Lock()
 	vc.Format = format
 	vc.mu.Unlock()
 	return vc.save()
 }
 
-func (vc *versionConfig) publishToValue() string {
+func (vc *docConfig) publishToValue() string {
 	vc.mu.Lock()
 	defer vc.mu.Unlock()
 	return vc.PublishTo
 }
 
-func (vc *versionConfig) setPublishTo(path string) error {
+func (vc *docConfig) setPublishTo(path string) error {
 	vc.mu.Lock()
 	vc.PublishTo = path
+	vc.mu.Unlock()
+	return vc.save()
+}
+
+// zoomValue normalizes an unset (zero-value) zoom to 100 - see
+// docSettings.Zoom's own comment.
+func (vc *docConfig) zoomValue() int {
+	vc.mu.Lock()
+	defer vc.mu.Unlock()
+	if vc.Zoom <= 0 {
+		return 100
+	}
+	return vc.Zoom
+}
+
+func (vc *docConfig) setZoom(percent int) error {
+	vc.mu.Lock()
+	vc.Zoom = percent
+	vc.mu.Unlock()
+	return vc.save()
+}
+
+func (vc *docConfig) stretchToFitValue() bool {
+	vc.mu.Lock()
+	defer vc.mu.Unlock()
+	return vc.StretchToFit
+}
+
+func (vc *docConfig) setStretchToFit(stretch bool) error {
+	vc.mu.Lock()
+	vc.StretchToFit = stretch
 	vc.mu.Unlock()
 	return vc.save()
 }
@@ -154,7 +194,7 @@ func (vc *versionConfig) setPublishTo(path string) error {
 // add registers path as a known version, probing it to derive a label.
 // Updates the label in place if path was already known. Returns an error
 // without modifying anything if path isn't a runnable lilypond binary.
-func (vc *versionConfig) add(path string) (lilypondVersion, error) {
+func (vc *docConfig) add(path string) (lilypondVersion, error) {
 	label, err := probeLilypondVersion(path)
 	if err != nil {
 		return lilypondVersion{}, err

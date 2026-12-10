@@ -54,7 +54,7 @@ func setupApp() http.Handler {
 		log.Printf("no files given on startup; open one with the + button")
 	}
 
-	vc, err := newVersionConfig(*lilypondPath)
+	vc, err := newDocConfig(*lilypondPath)
 	if err != nil {
 		log.Fatalf("setting up lilypond versions: %v", err)
 	}
@@ -64,7 +64,13 @@ func setupApp() http.Handler {
 	}
 	log.Printf("using lilypond: %s", lily)
 
-	scores := newScoreSet(lily, vc.formatValue(), vc.publishToValue(), abs)
+	scores := newScoreSet(docSettings{
+		Lily:         lily,
+		WantFormat:   vc.formatValue(),
+		PublishTo:    vc.publishToValue(),
+		Zoom:         vc.zoomValue(),
+		StretchToFit: vc.stretchToFitValue(),
+	}, abs)
 	// Apply each restored file's own saved settings on top of the defaults
 	// open() just seeded it with - only when restoring (not for files
 	// passed as plain CLI args, which always start from the current
@@ -83,6 +89,10 @@ func setupApp() http.Handler {
 		if e.PublishTo != "" {
 			sc.setPublishTo(e.PublishTo)
 		}
+		if e.Zoom > 0 {
+			sc.setZoom(e.Zoom)
+		}
+		sc.setStretchToFit(e.StretchToFit)
 	}
 	srv := newServer(scores, vc)
 

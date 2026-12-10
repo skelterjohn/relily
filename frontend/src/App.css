@@ -604,6 +604,47 @@
   cursor: default;
 }
 
+.zoomField {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.zoomField .modalRow {
+  align-items: center;
+}
+
+.zoomField input[type='range'] {
+  flex: 1 1 auto;
+  accent-color: #2d6cdf;
+}
+
+/* .modalRow input.zoomNumber (2 classes + type), not plain .zoomNumber
+   (1 class) - .modalRow input's own flex:1 1 auto rule outranks a bare
+   single-class selector regardless of source order, same specificity
+   trap as .fileMenuList once had against .versionList. */
+.modalRow input.zoomNumber {
+  flex: 0 0 60px;
+  text-align: right;
+}
+
+.zoomPercent {
+  color: #999;
+  font-size: 13px;
+}
+
+.checkboxRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.checkboxRow input[type='checkbox'] {
+  accent-color: #2d6cdf;
+}
+
 .modalActions {
   display: flex;
   justify-content: flex-end;
@@ -690,6 +731,14 @@
   max-width: 100%;
   background: white;
   color: black;
+}
+
+/* Overrides the SVG's own physical-unit natural size (e.g.
+   width="210mm") that max-width:100% above only ever shrinks, never
+   grows - see ZoomField/PdfPanel's zoom prop. Higher specificity than
+   .viewer svg (two classes, not one) so it doesn't need !important. */
+.page.stretchToFit svg {
+  width: 100%;
 }
 
 /* display: block so there's no inline-element baseline gap below it (the

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 )
 
-// openFilesPath mirrors configFilePath's directory (see versions.go) but
+// openFilesPath mirrors configFilePath's directory (see config.go) but
 // names its own file, since the open-file set and the lilypond version list
 // are persisted independently.
 func openFilesPath() (string, error) {
@@ -23,10 +23,12 @@ func openFilesPath() (string, error) {
 // output format instead of falling back to whatever the global default
 // happens to be.
 type openFileEntry struct {
-	Path      string `json:"path"`
-	Lily      string `json:"lily"`
-	Format    string `json:"format"`
-	PublishTo string `json:"publishTo"`
+	Path         string `json:"path"`
+	Lily         string `json:"lily"`
+	Format       string `json:"format"`
+	PublishTo    string `json:"publishTo"`
+	Zoom         int    `json:"zoom"`
+	StretchToFit bool   `json:"stretchToFit"`
 }
 
 type openFilesState struct {

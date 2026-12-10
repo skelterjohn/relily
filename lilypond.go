@@ -59,6 +59,14 @@ type docSettings struct {
 	Lily       string // path to the lilypond binary this file builds with
 	WantFormat string // "svg" or "pdf" - the format this file's *next* build should use; may briefly lag score.format while a switch is rebuilding
 	PublishTo  string // destination folder for this file's "publish now" (see score.publish)
+
+	// Zoom/StretchToFit are purely a view setting - they don't affect what
+	// lilypond builds, only how the frontend displays the result - but
+	// live here anyway rather than as separate client-only state, so they
+	// get the same per-doc + shared-default + persisted-across-restarts
+	// treatment as everything else, for free.
+	Zoom         int  // percentage; the Go zero value (0, "never configured") is normalized to 100 wherever this is read, same effect as an explicit 100
+	StretchToFit bool // ignore Zoom, stretch each page to fill the viewer's width instead
 }
 
 // setLily changes which lilypond binary this one file builds with. Unlike
@@ -102,6 +110,35 @@ func (s *score) publishToValue() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.settings.PublishTo
+}
+
+func (s *score) setZoom(percent int) {
+	s.mu.Lock()
+	s.settings.Zoom = percent
+	s.mu.Unlock()
+}
+
+// zoomValue normalizes an unset (zero-value) zoom to 100 - see
+// docSettings.Zoom's own comment.
+func (s *score) zoomValue() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settings.Zoom <= 0 {
+		return 100
+	}
+	return s.settings.Zoom
+}
+
+func (s *score) setStretchToFit(stretch bool) {
+	s.mu.Lock()
+	s.settings.StretchToFit = stretch
+	s.mu.Unlock()
+}
+
+func (s *score) stretchToFitValue() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settings.StretchToFit
 }
 
 // applySettings overwrites every default-backed setting on this file at
@@ -178,11 +215,12 @@ type scoreSet struct {
 	watchHook func(string) error // set by main() once the watcher exists; lets build() start watching a newly-discovered \include's directory
 }
 
-func newScoreSet(defaultLily, defaultFormat, defaultPublishTo string, paths []string) *scoreSet {
-	ss := &scoreSet{
-		defaults: docSettings{Lily: defaultLily, WantFormat: defaultFormat, PublishTo: defaultPublishTo},
-		scores:   map[string]*score{},
-	}
+// newScoreSet takes the shared defaults as one docSettings (rather than a
+// growing list of positional strings/bools) specifically so adding a new
+// setting never needs a signature change here or at its one call site
+// (see setup.go) - same reasoning as docSettings' own comment.
+func newScoreSet(defaults docSettings, paths []string) *scoreSet {
+	ss := &scoreSet{defaults: defaults, scores: map[string]*score{}}
 	for _, p := range paths {
 		ss.open(p)
 	}
@@ -230,6 +268,33 @@ func (ss *scoreSet) defaultPublishToValue() string {
 	return ss.defaults.PublishTo
 }
 
+func (ss *scoreSet) setDefaultZoom(percent int) {
+	ss.mu.Lock()
+	ss.defaults.Zoom = percent
+	ss.mu.Unlock()
+}
+
+func (ss *scoreSet) defaultZoomValue() int {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	if ss.defaults.Zoom <= 0 {
+		return 100
+	}
+	return ss.defaults.Zoom
+}
+
+func (ss *scoreSet) setDefaultStretchToFit(stretch bool) {
+	ss.mu.Lock()
+	ss.defaults.StretchToFit = stretch
+	ss.mu.Unlock()
+}
+
+func (ss *scoreSet) defaultStretchToFitValue() bool {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	return ss.defaults.StretchToFit
+}
+
 // defaultsValue returns the whole shared-defaults blob at once - used by
 // server.applyDefaultsToAll ("Apply to all open files") to push every
 // default field onto every open file's settings in one copy, via
@@ -272,7 +337,14 @@ func (ss *scoreSet) persistOpenFiles() {
 			continue
 		}
 		s.mu.Lock()
-		entries = append(entries, openFileEntry{Path: p, Lily: s.settings.Lily, Format: s.settings.WantFormat, PublishTo: s.settings.PublishTo})
+		entries = append(entries, openFileEntry{
+			Path:         p,
+			Lily:         s.settings.Lily,
+			Format:       s.settings.WantFormat,
+			PublishTo:    s.settings.PublishTo,
+			Zoom:         s.settings.Zoom,
+			StretchToFit: s.settings.StretchToFit,
+		})
 		s.mu.Unlock()
 	}
 

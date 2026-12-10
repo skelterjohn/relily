@@ -583,6 +583,8 @@ export default function App() {
           building={buildingPaths.has(f.path)}
           format={f.format}
           rev={f.rev}
+          zoom={f.zoom}
+          stretchToFit={f.stretchToFit}
           docMenuOpen={docMenuOpenPath === f.path}
           onToggleDocMenu={() => toggleDocMenu(f.path)}
         />
@@ -825,7 +827,19 @@ function WarningIcon() {
 // top-right corner, ignoring whatever the inner viewer scrolls to - an
 // absolutely-positioned child of the *scrolling* element itself would
 // scroll away with the content instead of staying put.
-function ScorePanel({ path, active, error, pages, building, format, rev, docMenuOpen, onToggleDocMenu }) {
+function ScorePanel({
+  path,
+  active,
+  error,
+  pages,
+  building,
+  format,
+  rev,
+  zoom,
+  stretchToFit,
+  docMenuOpen,
+  onToggleDocMenu,
+}) {
   const ref = useRef(null)
 
   useEffect(() => {
@@ -853,12 +867,26 @@ function ScorePanel({ path, active, error, pages, building, format, rev, docMenu
   if (error) {
     content = <pre className="buildError">{error}</pre>
   } else if (format === 'pdf') {
-    content = <PdfPanel path={path} rev={rev} building={building} />
+    content = (
+      <PdfPanel path={path} rev={rev} building={building} zoom={zoom} stretchToFit={stretchToFit} />
+    )
   } else {
+    // zoom: <factor>, not transform:scale - zoom affects actual layout
+    // size (so .viewer's own overflow:auto scrolling still works right at
+    // >100%), where transform only repaints at a different size without
+    // the box model noticing. stretchToFit overrides the SVG's own
+    // physical-unit natural size instead (see .page.stretchToFit svg in
+    // App.css) - zoom wouldn't help there, since it scales a size that's
+    // still capped at the same natural width to begin with.
     content = (
       <div className={'viewer' + (building ? ' building' : '')} ref={ref}>
         {(pages || []).map((p, i) => (
-          <div className="page" key={i} dangerouslySetInnerHTML={{ __html: p }} />
+          <div
+            className={'page' + (stretchToFit ? ' stretchToFit' : '')}
+            key={i}
+            style={stretchToFit ? undefined : { zoom: (zoom || 100) / 100 }}
+            dangerouslySetInnerHTML={{ __html: p }}
+          />
         ))}
       </div>
     )
@@ -887,9 +915,29 @@ function ScorePanel({ path, active, error, pages, building, format, rev, docMenu
 // surface pdf.js paints into directly - there's no serializable "value"
 // for React to diff against on a re-render the way there is for the SVG
 // pages' HTML strings.
-function PdfPanel({ path, rev, building }) {
+function PdfPanel({ path, rev, building, zoom, stretchToFit }) {
   const containerRef = useRef(null)
   const [error, setError] = useState('')
+  // Set by the main effect below to "re-render the already-loaded
+  // document at whatever size zoom/stretchToFit currently say" - a
+  // *separate* effect (after this component's definition) calls it
+  // whenever either changes, instead of those being dependencies of the
+  // main effect itself. They don't need pdf.js to redo any work the
+  // main effect does (fetching + parsing the PDF from scratch), only
+  // pdfDoc.getPage()+page.render() again at a new size - and
+  // ZoomField's range input fires on every tick of a drag, so refetching
+  // the whole document per tick would be real, avoidable waste.
+  const rezoomRef = useRef(() => {})
+  // renderPages() below is defined once per [path, rev] effect run, not
+  // once per render - so it can't just close over the zoom/stretchToFit
+  // *props* directly, or it'd keep reading whatever they were at that
+  // one moment forever, never seeing a later change. These refs track
+  // the latest values on every render instead, so renderPages() always
+  // reads current ones each time it's (re-)invoked via rezoomRef.
+  const zoomRef = useRef(zoom)
+  const stretchToFitRef = useRef(stretchToFit)
+  zoomRef.current = zoom
+  stretchToFitRef.current = stretchToFit
 
   useEffect(() => {
     setError('')
@@ -971,18 +1019,19 @@ function PdfPanel({ path, rev, building }) {
       const myGeneration = ++generation
 
       // Rendered at pageWidth * devicePixelRatio, then scaled back down
-      // to pageWidth via the canvas' own CSS size - fitting the page to
-      // the container's width the same way SVG mode's max-width:100%
-      // does, just needing the extra DPR factor so it stays crisp on
-      // HiDPI displays instead of just upscaling a lower-res raster.
+      // to pageWidth via the canvas' own CSS size - the extra DPR factor
+      // keeps it crisp on HiDPI displays instead of just upscaling a
+      // lower-res raster.
       //
-      // pageWidth itself is capped at the page's own natural size (its
-      // PDF point width converted to CSS px at 96/in, matching how a
-      // browser renders an SVG's width="210mm" at its real physical size
-      // rather than stretching it) - same cap SVG mode already gets for
-      // free from max-width:100% plus its root <svg>'s own physical
-      // width/height, which this has to do by hand since a canvas has no
-      // equivalent intrinsic size of its own to fall back on.
+      // pageWidth itself: stretchToFit fills the container width exactly
+      // (the canvas equivalent of SVG mode's .page.stretchToFit svg);
+      // otherwise it's the page's own natural size (its PDF point width
+      // converted to CSS px at 96/in, matching how a browser renders an
+      // SVG's width="210mm" at its real physical size) scaled by the
+      // zoom percentage - deliberately *not* capped at displayWidth, so
+      // zooming in past 100% actually grows the page and lets .viewer's
+      // own overflow:auto scroll to it, the same as SVG mode's zoom:
+      // factor would.
       const dpr = window.devicePixelRatio || 1
       const canvases = []
       for (let n = 1; n <= pdfDoc.numPages; n++) {
@@ -990,7 +1039,9 @@ function PdfPanel({ path, rev, building }) {
         if (cancelled || myGeneration !== generation) return
         const baseViewport = page.getViewport({ scale: 1 })
         const naturalWidth = baseViewport.width * (96 / 72)
-        const pageWidth = Math.min(displayWidth, naturalWidth)
+        const pageWidth = stretchToFitRef.current
+          ? displayWidth
+          : naturalWidth * ((zoomRef.current || 100) / 100)
         const viewport = page.getViewport({ scale: (pageWidth / baseViewport.width) * dpr })
 
         const canvas = document.createElement('canvas')
@@ -1056,8 +1107,15 @@ function PdfPanel({ path, rev, building }) {
 
     load()
 
+    rezoomRef.current = () => {
+      if (!pdfDoc) return
+      lastRenderedWidth = null // force a render even though displayWidth hasn't changed - rendered size depends on zoom/stretchToFit too now, not just width
+      runRenderPages()
+    }
+
     return () => {
       cancelled = true
+      rezoomRef.current = () => {}
       resizeObserver?.disconnect()
       activeRenderTask?.cancel()
       destroyLoadingTask(currentLoadingTask)
@@ -1074,6 +1132,12 @@ function PdfPanel({ path, rev, building }) {
       container.replaceChildren()
     }
   }, [path, rev])
+
+  // See rezoomRef's own comment: re-renders the already-loaded document
+  // at the new size instead of fetching+parsing it over again.
+  useEffect(() => {
+    rezoomRef.current()
+  }, [zoom, stretchToFit])
 
   return (
     <div className={'viewer' + (building ? ' building' : '')}>
@@ -1367,6 +1431,7 @@ function SettingsFields({ filePath }) {
       )}
       {error && <div className="modalError">{error}</div>}
       <PublishField filePath={filePath} />
+      <ZoomField filePath={filePath} />
     </>
   )
 }
@@ -1462,6 +1527,78 @@ function PublishField({ filePath }) {
         </button>
       )}
       {error && <div className="modalError">{error}</div>}
+    </div>
+  )
+}
+
+// Zoom/stretch-to-fit are pure view state - they don't rebuild or touch
+// anything on the Go side besides where they're persisted (see
+// docSettings.Zoom) - same dual-mode filePath present/absent pattern as
+// everything else in SettingsFields. The percentage input is disabled
+// (not hidden) while stretch-to-fit is checked, so the last-used zoom
+// value stays visible and ready to go back to rather than disappearing.
+function ZoomField({ filePath }) {
+  const [zoom, setZoom] = useState(100)
+  const [stretchToFit, setStretchToFit] = useState(false)
+
+  useEffect(() => {
+    fetch('/api/zoom' + fileQuery(filePath))
+      .then((res) => res.json())
+      .then((data) => {
+        setZoom(data.zoom || 100)
+        setStretchToFit(!!data.stretchToFit)
+      })
+  }, [filePath])
+
+  async function save(nextZoom, nextStretch) {
+    await fetch('/api/zoom', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(withFile(filePath, { zoom: nextZoom, stretchToFit: nextStretch })),
+    })
+  }
+
+  function changeZoom(next) {
+    const clamped = Math.min(400, Math.max(25, next || 100))
+    setZoom(clamped)
+    save(clamped, stretchToFit)
+  }
+
+  function toggleStretch() {
+    const next = !stretchToFit
+    setStretchToFit(next)
+    save(zoom, next)
+  }
+
+  return (
+    <div className="zoomField">
+      <div className="fieldLabel">Zoom</div>
+      <div className="modalRow">
+        <input
+          type="range"
+          min="25"
+          max="400"
+          step="5"
+          value={zoom}
+          disabled={stretchToFit}
+          onChange={(e) => changeZoom(Number(e.target.value))}
+        />
+        <input
+          type="number"
+          className="zoomNumber"
+          min="25"
+          max="400"
+          value={zoom}
+          disabled={stretchToFit}
+          onChange={(e) => setZoom(Number(e.target.value))}
+          onBlur={(e) => changeZoom(Number(e.target.value))}
+        />
+        <span className="zoomPercent">%</span>
+      </div>
+      <label className="checkboxRow">
+        <input type="checkbox" checked={stretchToFit} onChange={toggleStretch} />
+        Stretch to fit
+      </label>
     </div>
   )
 }
