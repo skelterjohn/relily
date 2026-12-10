@@ -130,9 +130,10 @@ func (s *server) handleSVG(w http.ResponseWriter, r *http.Request) {
 // handlePDF serves the whole generated PDF for path as one blob - unlike
 // SVG there's no per-page split to care about (see the comment in
 // scoreSet.build): a multi-\score file still lands in a single PDF. The
-// frontend points an <iframe> straight at this URL rather than fetching and
-// re-rendering anything itself, since Chromium's built-in PDF viewer
-// already does that well.
+// frontend (see PdfPanel in App.jsx) fetches this with pdf.js and renders
+// each page onto its own <canvas> itself, rather than just pointing an
+// <iframe> at it for Chromium's own built-in viewer to handle - that
+// worked, but being opaque meant no control over page layout at all.
 func (s *server) handlePDF(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
 	sc, ok := s.scores.get(path)

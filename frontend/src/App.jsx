@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import * as pdfjsLib from 'pdfjs-dist'
+import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import './App.css'
+
+// ?url (Vite) bundles the worker as its own asset and gives back a path
+// to it, rather than relying on a CDN - keeps PDF rendering working
+// fully offline, same as everything else in this single-binary app.
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl
 
 export default function App() {
   const [files, setFiles] = useState([])
@@ -808,7 +815,7 @@ function ScorePanel({ path, active, error, pages, building, format, rev, docMenu
 
   useEffect(() => {
     const el = ref.current
-    if (!el || format === 'pdf') return // no textedit:// links to bind - the PDF is an opaque <iframe>
+    if (!el || format === 'pdf') return // PdfPanel manages its own canvases, not this ref - and doesn't expose textedit:// links to bind anyway (pdf.js renders a flat raster per page; the point-and-click annotations are a separate layer this pass doesn't build)
     const bound = []
     for (const a of el.querySelectorAll('a')) {
       const href = a.getAttribute('xlink:href') || a.getAttribute('href')
@@ -831,32 +838,7 @@ function ScorePanel({ path, active, error, pages, building, format, rev, docMenu
   if (error) {
     content = <pre className="buildError">{error}</pre>
   } else if (format === 'pdf') {
-    content = (
-      <div className={'viewer pdfViewer' + (building ? ' building' : '')}>
-        {/* rev starts at 0 before any build has finished - nothing to show
-            yet, same as an empty pages array below. The src is keyed on rev
-            (not just path) so the iframe only reloads once a build actually
-            finishes, not on every 1s /api/files poll in between. */}
-        {rev > 0 && (
-          <iframe
-            className="pdfFrame"
-            // Chromium's built-in PDF viewer (Adobe-style open params, same
-            // in the Wails window and a plain browser tab) reads these from
-            // the fragment, not the query string - toolbar=0 drops the
-            // print/download/zoom bar, navpanes=0 keeps the bookmarks/thumb
-            // panel closed, so only the rendered page shows.
-            src={
-              '/api/pdf?path=' +
-              encodeURIComponent(path) +
-              '&rev=' +
-              rev +
-              '#toolbar=0&navpanes=0'
-            }
-            title={path}
-          />
-        )}
-      </div>
-    )
+    content = <PdfPanel path={path} rev={rev} building={building} />
   } else {
     content = (
       <div className={'viewer' + (building ? ' building' : '')} ref={ref}>
@@ -871,6 +853,109 @@ function ScorePanel({ path, active, error, pages, building, format, rev, docMenu
     <div className="panelWrap" style={{ display: active ? 'flex' : 'none' }}>
       <DocumentMenu path={path} open={docMenuOpen} onToggle={onToggleDocMenu} />
       {content}
+    </div>
+  )
+}
+
+// Renders a PDF page by page via pdf.js onto plain <canvas> elements,
+// stacked the same way SVG mode stacks its .page divs above - replaces
+// an earlier version that just pointed an <iframe> at Chromium's own
+// built-in PDF viewer. That worked, but being opaque meant no way to
+// control page layout at all, which is what's actually wanted
+// (https://github.com/skelterjohn/relily/issues/1) - pdf.js hands
+// rendering to us a page at a time instead. This pass is just the
+// plumbing to reproduce the same vertical stack on top of that; the
+// side-by-side/odd-even layout from that issue is a follow-up.
+//
+// Pages are rendered imperatively into containerRef (not returned as
+// JSX) rather than kept in React state, since a <canvas> is a drawing
+// surface pdf.js paints into directly - there's no serializable "value"
+// for React to diff against on a re-render the way there is for the SVG
+// pages' HTML strings.
+function PdfPanel({ path, rev, building }) {
+  const containerRef = useRef(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    setError('')
+    const container = containerRef.current
+    // rev starts at 0 before any build has finished - nothing to show yet,
+    // same as an empty pages array in SVG mode.
+    if (!container || !(rev > 0)) return
+
+    let cancelled = false
+    let pdfDoc = null
+    let resizeObserver = null
+    // Bumped on every renderPages() call - lets a render that's since
+    // been superseded by a newer one (e.g. a resize firing again while
+    // the previous pass is still awaiting page.render()) notice and bail
+    // instead of the two racing to paint the same canvases.
+    let generation = 0
+
+    async function renderPages() {
+      const myGeneration = ++generation
+      const style = getComputedStyle(container)
+      const displayWidth =
+        container.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0')
+      if (displayWidth <= 0) return
+
+      // Rendered at displayWidth * devicePixelRatio, then scaled back down
+      // to displayWidth via the canvas' own CSS size - fitting the page to
+      // the container's width the same way SVG mode's max-width:100% does,
+      // just needing the extra DPR factor so it stays crisp on HiDPI
+      // displays instead of just upscaling a lower-res raster.
+      const dpr = window.devicePixelRatio || 1
+      const canvases = []
+      for (let n = 1; n <= pdfDoc.numPages; n++) {
+        const page = await pdfDoc.getPage(n)
+        if (cancelled || myGeneration !== generation) return
+        const baseViewport = page.getViewport({ scale: 1 })
+        const viewport = page.getViewport({ scale: (displayWidth / baseViewport.width) * dpr })
+
+        const canvas = document.createElement('canvas')
+        canvas.className = 'page pdfPage'
+        canvas.width = viewport.width
+        canvas.height = viewport.height
+        canvas.style.width = displayWidth + 'px'
+        canvas.style.height = viewport.height / dpr + 'px'
+
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
+        if (cancelled || myGeneration !== generation) return
+        canvases.push(canvas)
+      }
+      if (cancelled || myGeneration !== generation) return
+      container.replaceChildren(...canvases)
+    }
+
+    pdfjsLib
+      .getDocument({ url: '/api/pdf?path=' + encodeURIComponent(path) + '&rev=' + rev })
+      .promise.then((doc) => {
+        if (cancelled) {
+          doc.destroy()
+          return
+        }
+        pdfDoc = doc
+        renderPages()
+        // Re-fits all pages to the new width - e.g. the window being
+        // resized, or the resize grip (see App's startResize) being
+        // dragged.
+        resizeObserver = new ResizeObserver(() => renderPages())
+        resizeObserver.observe(container)
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err.message || String(err))
+      })
+
+    return () => {
+      cancelled = true
+      resizeObserver?.disconnect()
+      pdfDoc?.destroy()
+    }
+  }, [path, rev])
+
+  return (
+    <div className={'viewer' + (building ? ' building' : '')}>
+      {error ? <pre className="buildError">{error}</pre> : <div ref={containerRef} />}
     </div>
   )
 }
