@@ -891,10 +891,6 @@ function PdfPanel({ path, rev, building }) {
   const containerRef = useRef(null)
   const [error, setError] = useState('')
 
-  // How long a load/render pass is allowed to sit with no progress before
-  // it's treated as stuck - see the watchdog comments below.
-  const RENDER_WATCHDOG_MS = 10000
-
   useEffect(() => {
     setError('')
     const container = containerRef.current
@@ -904,13 +900,24 @@ function PdfPanel({ path, rev, building }) {
 
     let cancelled = false
     let pdfDoc = null
+    // The object pdfjsLib.getDocument() itself returns (before .promise) -
+    // *this* is what owns destroy(), not the resolved document (pdfDoc):
+    // PDFDocumentProxy has no destroy() method of its own in this pdf.js
+    // version, only PDFDocumentLoadingTask does. Calling destroy() on
+    // pdfDoc instead - an easy mistake, since plenty of pdf.js-based code
+    // out there does exactly that against older versions where it existed
+    // as a convenience alias - threw a plain TypeError every single time a
+    // loaded PDF's panel unmounted, with nothing ever catching it: that's
+    // the permanent app-wide hang this file was fixed for. See
+    // destroyLoadingTask below.
+    let currentLoadingTask = null
     let resizeObserver = null
     // The in-flight page.render() task, if any - cancelled explicitly on
-    // cleanup (see below) before destroy()ing the document. Closing a
-    // tab mid-render without this would hang: destroy() waits on the
-    // worker to settle, but the worker's still blocked rendering a page
-    // for a document that's being torn out from under it, and nothing
-    // was ever told to stop that render.
+    // cleanup (see below) before destroying the loading task. Closing a
+    // tab mid-render without this would risk a real hang some other way:
+    // destroy() awaits the transport settling, and that's still blocked
+    // rendering a page for a document being torn out from under it, with
+    // nothing telling it to stop first.
     let activeRenderTask = null
     // Bumped on every renderPages() call - lets a render that's since
     // been superseded by a newer one (e.g. a resize firing again while
@@ -927,67 +934,30 @@ function PdfPanel({ path, rev, building }) {
     // a render when the width hasn't actually changed breaks that cycle
     // regardless of what's driving it.
     let lastRenderedWidth = null
-    // pdf.js can apparently wedge with no deterministic trigger we've
-    // found - getDocument() (see load() below), getPage(), and
-    // page.render().promise have all been observed to just never settle,
-    // with zero CPU use (truly parked, not spinning), so nothing else
-    // here ever notices on its own. This watchdog is a safety net, not a
-    // fix for a known cause: if a load or render pass hasn't finished
-    // within RENDER_WATCHDOG_MS, abandon the stuck document (cancel +
-    // destroy, without awaiting either - destroy() itself can hang
-    // waiting on a wedged worker) and retry once against a fresh pdf.js
-    // worker. Gives up after one retry rather than looping forever if the
-    // retry also stalls.
-    let watchdogTimer = null
-    let retriedAfterStall = false
 
-    function clearWatchdog() {
-      if (watchdogTimer) {
-        clearTimeout(watchdogTimer)
-        watchdogTimer = null
-      }
-    }
-
-    // Deferred (setTimeout 0), not called inline, and wrapped in
-    // try/catch - breadcrumbs from a reproduction showed a cleanup
-    // function getting no further than the line that calls destroy(),
-    // for two *different* files' panels at once, with the whole app
-    // frozen afterward: consistent with destroy() throwing
-    // synchronously (not just returning a slow promise), aborting
-    // whichever function called it application-wide (there's no React
-    // error boundary around an effect cleanup, and the other two call
-    // sites aren't inside one, but the same defensive handling is
-    // cheap and keeps all three call sites consistent). Deferring moves
-    // the call outside whatever synchronous context invoked it, so
-    // nothing here depends on it actually finishing.
-    function destroyPdfDoc(doc) {
+    // Deferred (setTimeout 0) and wrapped in try/catch purely as
+    // defense in depth - cheap insurance against some synchronous
+    // failure in a cleanup/effect context with no React error boundary
+    // around it, not because this is expected to throw. (A previous
+    // version of this file had a render watchdog that gave up and
+    // showed a permanent error after one retry, on the theory that
+    // pdf.js could wedge unpredictably - but with several PDFs loading
+    // at once, e.g. at startup, legitimate contention alone was enough
+    // to blow past that timeout, so what actually got "fixed" was
+    // turning a merely-slow render into a permanently broken one. Once
+    // destroy() was confirmed to be called on the wrong object (see
+    // currentLoadingTask's own comment) as the actual, deterministic
+    // cause of the original hang, there was no remaining evidence pdf.js
+    // itself wedges here, so the watchdog/retry machinery was removed
+    // rather than re-tuned.)
+    function destroyLoadingTask(task) {
       setTimeout(() => {
         try {
-          doc?.destroy()?.catch(() => {})
+          task?.destroy()?.catch(() => {})
         } catch (err) {
-          console.warn('[relily] pdf.js destroy() threw synchronously for', path, err)
+          console.warn('[relily] pdf.js loadingTask.destroy() threw synchronously for', path, err)
         }
       }, 0)
-    }
-
-    function handleStuck() {
-      if (cancelled) return
-      console.warn('[relily] PDF render watchdog: no progress after', RENDER_WATCHDOG_MS, 'ms for', path)
-      activeRenderTask?.cancel()
-      destroyPdfDoc(pdfDoc)
-      pdfDoc = null
-      generation++ // invalidates whatever the stuck pass still thinks is current
-      lastRenderedWidth = null // so the retry actually renders instead of seeing "width unchanged" and no-op'ing
-      if (retriedAfterStall) {
-        setError(
-          "PDF rendering got stuck and retrying didn't help. Try switching to another tab and back, or close and reopen this file.",
-        )
-        return
-      }
-      retriedAfterStall = true
-      resizeObserver?.disconnect()
-      resizeObserver = null
-      load()
     }
 
     async function renderPages() {
@@ -999,70 +969,55 @@ function PdfPanel({ path, rev, building }) {
       lastRenderedWidth = displayWidth
 
       const myGeneration = ++generation
-      clearWatchdog()
-      watchdogTimer = setTimeout(handleStuck, RENDER_WATCHDOG_MS)
 
-      // Only clears *this* generation's watchdog - if a newer render has
-      // already superseded this one by the time it's done (however it's
-      // done: success, error, or just noticing it's stale), that newer
-      // one owns watchdogTimer now and already armed its own; clearing
-      // here would wrongly cancel that instead.
-      function clearWatchdogIfCurrent() {
-        if (myGeneration === generation) clearWatchdog()
-      }
+      // Rendered at pageWidth * devicePixelRatio, then scaled back down
+      // to pageWidth via the canvas' own CSS size - fitting the page to
+      // the container's width the same way SVG mode's max-width:100%
+      // does, just needing the extra DPR factor so it stays crisp on
+      // HiDPI displays instead of just upscaling a lower-res raster.
+      //
+      // pageWidth itself is capped at the page's own natural size (its
+      // PDF point width converted to CSS px at 96/in, matching how a
+      // browser renders an SVG's width="210mm" at its real physical size
+      // rather than stretching it) - same cap SVG mode already gets for
+      // free from max-width:100% plus its root <svg>'s own physical
+      // width/height, which this has to do by hand since a canvas has no
+      // equivalent intrinsic size of its own to fall back on.
+      const dpr = window.devicePixelRatio || 1
+      const canvases = []
+      for (let n = 1; n <= pdfDoc.numPages; n++) {
+        const page = await pdfDoc.getPage(n)
+        if (cancelled || myGeneration !== generation) return
+        const baseViewport = page.getViewport({ scale: 1 })
+        const naturalWidth = baseViewport.width * (96 / 72)
+        const pageWidth = Math.min(displayWidth, naturalWidth)
+        const viewport = page.getViewport({ scale: (pageWidth / baseViewport.width) * dpr })
 
-      try {
-        // Rendered at pageWidth * devicePixelRatio, then scaled back down
-        // to pageWidth via the canvas' own CSS size - fitting the page to
-        // the container's width the same way SVG mode's max-width:100%
-        // does, just needing the extra DPR factor so it stays crisp on
-        // HiDPI displays instead of just upscaling a lower-res raster.
-        //
-        // pageWidth itself is capped at the page's own natural size (its
-        // PDF point width converted to CSS px at 96/in, matching how a
-        // browser renders an SVG's width="210mm" at its real physical size
-        // rather than stretching it) - same cap SVG mode already gets for
-        // free from max-width:100% plus its root <svg>'s own physical
-        // width/height, which this has to do by hand since a canvas has no
-        // equivalent intrinsic size of its own to fall back on.
-        const dpr = window.devicePixelRatio || 1
-        const canvases = []
-        for (let n = 1; n <= pdfDoc.numPages; n++) {
-          const page = await pdfDoc.getPage(n)
-          if (cancelled || myGeneration !== generation) return
-          const baseViewport = page.getViewport({ scale: 1 })
-          const naturalWidth = baseViewport.width * (96 / 72)
-          const pageWidth = Math.min(displayWidth, naturalWidth)
-          const viewport = page.getViewport({ scale: (pageWidth / baseViewport.width) * dpr })
+        const canvas = document.createElement('canvas')
+        canvas.className = 'page pdfPage'
+        canvas.width = viewport.width
+        canvas.height = viewport.height
+        canvas.style.width = pageWidth + 'px'
+        canvas.style.height = viewport.height / dpr + 'px'
 
-          const canvas = document.createElement('canvas')
-          canvas.className = 'page pdfPage'
-          canvas.width = viewport.width
-          canvas.height = viewport.height
-          canvas.style.width = pageWidth + 'px'
-          canvas.style.height = viewport.height / dpr + 'px'
-
-          const task = page.render({ canvasContext: canvas.getContext('2d'), viewport })
-          activeRenderTask = task
-          try {
-            await task.promise
-          } catch (err) {
-            // Expected when cleanup cancels this task out from under us
-            // (see the cancelled check right below, and the cleanup
-            // function's activeRenderTask?.cancel()) - anything else is a
-            // genuine render failure and should still surface.
-            if (!cancelled) throw err
-          } finally {
-            if (activeRenderTask === task) activeRenderTask = null
-          }
-          if (cancelled || myGeneration !== generation) return
-          canvases.push(canvas)
+        const task = page.render({ canvasContext: canvas.getContext('2d'), viewport })
+        activeRenderTask = task
+        try {
+          await task.promise
+        } catch (err) {
+          // Expected when cleanup cancels this task out from under us
+          // (see the cancelled check right below, and the cleanup
+          // function's activeRenderTask?.cancel()) - anything else is a
+          // genuine render failure and should still surface.
+          if (!cancelled) throw err
+        } finally {
+          if (activeRenderTask === task) activeRenderTask = null
         }
         if (cancelled || myGeneration !== generation) return
-        container.replaceChildren(...canvases)
-      } finally {
-        clearWatchdogIfCurrent()
+        canvases.push(canvas)
       }
+      if (cancelled || myGeneration !== generation) return
+      container.replaceChildren(...canvases)
     }
 
     // renderPages() is called detached below (not returned/awaited by
@@ -1075,25 +1030,15 @@ function PdfPanel({ path, rev, building }) {
       })
     }
 
-    // A fresh pdfjsLib.getDocument() call gets its own new pdf.js worker
-    // (nothing here shares one across documents or across retries) -
-    // which is the actual point of calling this again from handleStuck:
-    // abandoning a possibly-wedged worker for an unquestionably-fresh one,
-    // not just retrying the same request against the same one.
-    //
-    // Arms its own watchdog before calling getDocument() - the stall
-    // isn't necessarily in rendering a page; it can apparently be
-    // getDocument() itself (the worker handshake) that never settles.
-    // renderPages() clears this and arms its own the moment it actually
-    // starts, so there's no gap in coverage between the two phases.
     function load() {
-      clearWatchdog()
-      watchdogTimer = setTimeout(handleStuck, RENDER_WATCHDOG_MS)
-      pdfjsLib
-        .getDocument({ url: '/api/pdf?path=' + encodeURIComponent(path) + '&rev=' + rev })
-        .promise.then((doc) => {
+      const loadingTask = pdfjsLib.getDocument({
+        url: '/api/pdf?path=' + encodeURIComponent(path) + '&rev=' + rev,
+      })
+      currentLoadingTask = loadingTask
+      loadingTask.promise
+        .then((doc) => {
           if (cancelled) {
-            destroyPdfDoc(doc)
+            destroyLoadingTask(loadingTask)
             return
           }
           pdfDoc = doc
@@ -1105,7 +1050,6 @@ function PdfPanel({ path, rev, building }) {
           resizeObserver.observe(container)
         })
         .catch((err) => {
-          clearWatchdog()
           if (!cancelled) setError(err.message || String(err))
         })
     }
@@ -1114,10 +1058,9 @@ function PdfPanel({ path, rev, building }) {
 
     return () => {
       cancelled = true
-      clearWatchdog()
       resizeObserver?.disconnect()
       activeRenderTask?.cancel()
-      destroyPdfDoc(pdfDoc)
+      destroyLoadingTask(currentLoadingTask)
       // Zeroing each canvas' dimensions releases its backing store (the
       // actual decoded-pixel memory, the large part) immediately, rather
       // than leaving that up to whenever GC would otherwise get around to
