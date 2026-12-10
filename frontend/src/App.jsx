@@ -891,13 +891,26 @@ function PdfPanel({ path, rev, building }) {
     // the previous pass is still awaiting page.render()) notice and bail
     // instead of the two racing to paint the same canvases.
     let generation = 0
+    // Guards against a real infinite loop, not just wasted work: the
+    // canvases' own height can push .viewer past overflow and grow a
+    // scrollbar, which shrinks its content width, which (since container
+    // is a plain block child of .viewer) shrinks *this* width too -
+    // re-triggering the resize observer below, which re-renders narrower,
+    // which can shrink the height back under the overflow threshold,
+    // removing the scrollbar, growing the width back - forever. Skipping
+    // a render when the width hasn't actually changed breaks that cycle
+    // regardless of what's driving it.
+    let lastRenderedWidth = null
 
     async function renderPages() {
-      const myGeneration = ++generation
       const style = getComputedStyle(container)
       const displayWidth =
         container.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0')
       if (displayWidth <= 0) return
+      if (lastRenderedWidth !== null && Math.abs(displayWidth - lastRenderedWidth) < 1) return
+      lastRenderedWidth = displayWidth
+
+      const myGeneration = ++generation
 
       // Rendered at displayWidth * devicePixelRatio, then scaled back down
       // to displayWidth via the canvas' own CSS size - fitting the page to
