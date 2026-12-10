@@ -3,11 +3,13 @@ package main
 import (
 	"embed"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,7 +65,37 @@ func (s *server) Mux() http.Handler {
 	mux.HandleFunc("/api/defaults/apply-all", s.handleDefaultsApplyAll)
 	mux.HandleFunc("/api/publish", s.handlePublishPath)
 	mux.HandleFunc("/api/publish/run", s.handlePublishRun)
+	mux.HandleFunc("/debug/goroutines", handleDebugGoroutines)
+	mux.HandleFunc("/debug/log", handleDebugLog)
 	return mux
+}
+
+// handleDebugGoroutines dumps every goroutine's stack. Diagnostic aid,
+// kept around rather than removed after use: goroutines each run
+// independently, so even if e.g. a request handler's own goroutine is
+// deadlocked forever on a mutex, this endpoint's own handler is
+// unaffected and still answers normally - useful for telling a Go-side
+// deadlock apart from a frontend/JS one the next time something looks
+// hung (as it did for a reported permanent hang on closing a PDF doc,
+// which this ruled out as a backend issue - see destroyPdfDoc in
+// App.jsx for where that one actually was).
+func handleDebugGoroutines(w http.ResponseWriter, r *http.Request) {
+	buf := make([]byte, 1<<20)
+	n := runtime.Stack(buf, true)
+	w.Header().Set("Content-Type", "text/plain")
+	w.Write(buf[:n])
+}
+
+// handleDebugLog is a stand-in for devtools console access, which has
+// been unreachable so far in this environment (WebView2's remote-debugging
+// flags haven't taken effect). The frontend's console.log/warn/error are
+// mirrored here (see consoleBridge.js) so frontend output still shows up
+// somewhere readable - this process' own stdout - rather than a devtools
+// console nobody can open.
+func handleDebugLog(w http.ResponseWriter, r *http.Request) {
+	b, _ := io.ReadAll(r.Body)
+	log.Printf("[frontend] %s", b)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type fileInfo struct {
