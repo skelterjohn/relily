@@ -26,24 +26,39 @@ import (
 type score struct {
 	buildMu sync.Mutex
 
-	mu         sync.Mutex
-	path       string // absolute path to the .ly file
-	dir        string
-	base       string // filename without extension
-	pages      []string
-	lastErr    string
-	building   bool
-	cmd        string        // the exact command line run for the current/most recent build (see build), shown above the log in the frontend's modal
-	log        []byte        // lilypond's stdout+stderr, growing live during a build (see liveLogWriter)
-	buildAt    time.Time     // when the in-progress (or most recent) build started
-	buildFor   time.Duration // wall time of the most recently *finished* build; meaningless while building
-	includes   []string      // absolute paths this score \includes, transitively (see includes.go)
-	lily       string        // path to the lilypond binary THIS file builds with - per-document, not global (see setLily)
-	wantFormat string        // "svg" or "pdf" - the format THIS file's next build should use (see setWantFormat); may briefly lag what's actually on screen while a switch is rebuilding
-	format     string        // "svg" or "pdf" - whichever format this score was *last built* with; what the frontend actually renders by (see fileInfo.Format), kept distinct from wantFormat so a switch doesn't flip the viewer to a format with no output yet
-	pdfPath    string        // set when format == "pdf" and the build succeeded; empty otherwise
-	rev        int           // incremented after every build attempt, so the frontend can tell a finished rebuild from a no-op poll without comparing content
-	publishTo  string        // destination folder for this file's "publish now" (see publish) - per-document, like lily/wantFormat
+	mu       sync.Mutex
+	path     string // absolute path to the .ly file
+	dir      string
+	base     string // filename without extension
+	pages    []string
+	lastErr  string
+	building bool
+	cmd      string        // the exact command line run for the current/most recent build (see build), shown above the log in the frontend's modal
+	log      []byte        // lilypond's stdout+stderr, growing live during a build (see liveLogWriter)
+	buildAt  time.Time     // when the in-progress (or most recent) build started
+	buildFor time.Duration // wall time of the most recently *finished* build; meaningless while building
+	includes []string      // absolute paths this score \includes, transitively (see includes.go)
+	settings docSettings   // this file's own lily/wantFormat/publishTo - see docSettings
+	format   string        // "svg" or "pdf" - whichever format this score was *last built* with; what the frontend actually renders by (see fileInfo.Format), kept distinct from settings.WantFormat so a switch doesn't flip the viewer to a format with no output yet
+	pdfPath  string        // set when format == "pdf" and the build succeeded; empty otherwise
+	rev      int           // incremented after every build attempt, so the frontend can tell a finished rebuild from a no-op poll without comparing content
+}
+
+// docSettings bundles the per-document settings that also have a shared
+// default new files start from - currently LilyPond version, output
+// format, and publish destination. Kept as one struct, copied wholesale
+// (see score.applySettings and scoreSet.defaultsValue) rather than as
+// separate fields each threaded through by hand - specifically so adding
+// a new setting here is *all* it takes for "Apply to all open files"
+// (server.applyDefaultsToAll) to start covering it too. That's the
+// direct fix for a real bug: publishTo was added as a per-doc setting
+// after the fact, and applyDefaultsToAll - which at the time enumerated
+// fields one by one - was simply never updated to include it, so
+// applying defaults silently skipped it.
+type docSettings struct {
+	Lily       string // path to the lilypond binary this file builds with
+	WantFormat string // "svg" or "pdf" - the format this file's *next* build should use; may briefly lag score.format while a switch is rebuilding
+	PublishTo  string // destination folder for this file's "publish now" (see score.publish)
 }
 
 // setLily changes which lilypond binary this one file builds with. Unlike
@@ -53,40 +68,49 @@ type score struct {
 // selection immediately.
 func (s *score) setLily(path string) {
 	s.mu.Lock()
-	s.lily = path
+	s.settings.Lily = path
 	s.mu.Unlock()
 }
 
 func (s *score) lilyValue() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.lily
+	return s.settings.Lily
 }
 
 // setWantFormat changes the format this file's *next* build will use.
 // Doesn't rebuild anything itself - see server.switchFormatAndRebuild.
 func (s *score) setWantFormat(format string) {
 	s.mu.Lock()
-	s.wantFormat = format
+	s.settings.WantFormat = format
 	s.mu.Unlock()
 }
 
 func (s *score) wantFormatValue() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.wantFormat
+	return s.settings.WantFormat
 }
 
 func (s *score) setPublishTo(dir string) {
 	s.mu.Lock()
-	s.publishTo = dir
+	s.settings.PublishTo = dir
 	s.mu.Unlock()
 }
 
 func (s *score) publishToValue() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.publishTo
+	return s.settings.PublishTo
+}
+
+// applySettings overwrites every default-backed setting on this file at
+// once (see docSettings) - used by server.applyDefaultsToAll ("Apply to
+// all open files") so that call site never needs its own line per field.
+func (s *score) applySettings(ds docSettings) {
+	s.mu.Lock()
+	s.settings = ds
+	s.mu.Unlock()
 }
 
 // publish copies this file's most recently rendered output - whichever
@@ -98,7 +122,7 @@ func (s *score) publishToValue() string {
 // the source file is what keeps that current, not this.
 func (s *score) publish() error {
 	s.mu.Lock()
-	dir := s.publishTo
+	dir := s.settings.PublishTo
 	format := s.format
 	lastErr := s.lastErr
 	pages := append([]string(nil), s.pages...)
@@ -142,66 +166,79 @@ func copyFile(src, dst string) error {
 
 // scoreSet is the live set of watched files. It starts from the command-line
 // arguments but can grow and shrink at runtime via open()/close(), called
-// from the /api/open and /api/close handlers. defaultLily/defaultFormat seed
-// a newly-opened file's own settings (see open) - LilyPond version and
-// output format are per-document from there on (see score.lily,
-// score.wantFormat), not shared across every open file.
+// from the /api/open and /api/close handlers. defaults seeds a
+// newly-opened file's own settings (see open) - from there on, each
+// field is per-document (see score.settings), not shared across every
+// open file, unless explicitly pushed via applyDefaultsToAll.
 type scoreSet struct {
-	mu               sync.RWMutex
-	defaultLily      string
-	defaultFormat    string
-	defaultPublishTo string
-	scores           map[string]*score
-	order            []string           // display/open order
-	watchHook        func(string) error // set by main() once the watcher exists; lets build() start watching a newly-discovered \include's directory
+	mu        sync.RWMutex
+	defaults  docSettings // see docSettings
+	scores    map[string]*score
+	order     []string           // display/open order
+	watchHook func(string) error // set by main() once the watcher exists; lets build() start watching a newly-discovered \include's directory
 }
 
 func newScoreSet(defaultLily, defaultFormat, defaultPublishTo string, paths []string) *scoreSet {
-	ss := &scoreSet{defaultLily: defaultLily, defaultFormat: defaultFormat, defaultPublishTo: defaultPublishTo, scores: map[string]*score{}}
+	ss := &scoreSet{
+		defaults: docSettings{Lily: defaultLily, WantFormat: defaultFormat, PublishTo: defaultPublishTo},
+		scores:   map[string]*score{},
+	}
 	for _, p := range paths {
 		ss.open(p)
 	}
 	return ss
 }
 
-// setDefaultLily/setDefaultFormat change what a *newly-opened* file's
-// settings start from (see the "File > Defaults..." menu) - already-open
-// files are untouched; see server.applyDefaultsToAll for pushing the
-// current defaults onto them explicitly.
+// setDefaultLily/setDefaultFormat/setDefaultPublishTo change what a
+// *newly-opened* file's settings start from (see the "File >
+// Defaults..." menu) - already-open files are untouched; see
+// server.applyDefaultsToAll for pushing the current defaults onto them
+// explicitly (via defaultsValue + score.applySettings, not these).
 func (ss *scoreSet) setDefaultLily(path string) {
 	ss.mu.Lock()
-	ss.defaultLily = path
+	ss.defaults.Lily = path
 	ss.mu.Unlock()
 }
 
 func (ss *scoreSet) defaultLilyValue() string {
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()
-	return ss.defaultLily
+	return ss.defaults.Lily
 }
 
 func (ss *scoreSet) setDefaultFormat(format string) {
 	ss.mu.Lock()
-	ss.defaultFormat = format
+	ss.defaults.WantFormat = format
 	ss.mu.Unlock()
 }
 
 func (ss *scoreSet) defaultFormatValue() string {
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()
-	return ss.defaultFormat
+	return ss.defaults.WantFormat
 }
 
 func (ss *scoreSet) setDefaultPublishTo(dir string) {
 	ss.mu.Lock()
-	ss.defaultPublishTo = dir
+	ss.defaults.PublishTo = dir
 	ss.mu.Unlock()
 }
 
 func (ss *scoreSet) defaultPublishToValue() string {
 	ss.mu.RLock()
 	defer ss.mu.RUnlock()
-	return ss.defaultPublishTo
+	return ss.defaults.PublishTo
+}
+
+// defaultsValue returns the whole shared-defaults blob at once - used by
+// server.applyDefaultsToAll ("Apply to all open files") to push every
+// default field onto every open file's settings in one copy, via
+// score.applySettings, rather than one field at a time (see docSettings'
+// own comment for why that distinction is the point).
+func (ss *scoreSet) defaultsValue() docSettings {
+	ss.mu.RLock()
+	defer ss.mu.RUnlock()
+	return ss.defaults
 }
 
 // setWatchHook wires up the function build() calls to start watching a
@@ -235,7 +272,7 @@ func (ss *scoreSet) persistOpenFiles() {
 			continue
 		}
 		s.mu.Lock()
-		entries = append(entries, openFileEntry{Path: p, Lily: s.lily, Format: s.wantFormat, PublishTo: s.publishTo})
+		entries = append(entries, openFileEntry{Path: p, Lily: s.settings.Lily, Format: s.settings.WantFormat, PublishTo: s.settings.PublishTo})
 		s.mu.Unlock()
 	}
 
@@ -283,12 +320,10 @@ func (ss *scoreSet) open(path string) bool {
 	dir := filepath.Dir(path)
 	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	ss.scores[path] = &score{
-		path:       path,
-		dir:        dir,
-		base:       base,
-		lily:       ss.defaultLily,
-		wantFormat: ss.defaultFormat,
-		publishTo:  ss.defaultPublishTo,
+		path:     path,
+		dir:      dir,
+		base:     base,
+		settings: ss.defaults,
 	}
 	ss.order = append(ss.order, path)
 	ss.mu.Unlock()
@@ -385,8 +420,8 @@ func (ss *scoreSet) build(path string) {
 		return
 	}
 	s.mu.Lock()
-	lily := s.lily
-	format := s.wantFormat
+	lily := s.settings.Lily
+	format := s.settings.WantFormat
 	s.mu.Unlock()
 
 	// buildMu serializes concurrent build() calls for this score (e.g. a

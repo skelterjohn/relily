@@ -9,6 +9,17 @@ export default function App() {
   const [logPath, setLogPath] = useState(null) // path whose terminal-output modal is open, or null
   const [defaultsOpen, setDefaultsOpen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
+  // Which open file's document-settings dropdown (DocumentMenu) is open,
+  // or null - lifted up here, same reasoning as activeMenu below, so it
+  // can be kept mutually exclusive with defaultsOpen. Both render the
+  // same SettingsFields - lily/format/publishTo - and PublishField's own
+  // text input only writes back onBlur, so having both open at once let
+  // "Apply to all open files" save the new shared default, then closing
+  // the still-open per-doc field re-save *its* (now-stale) local text
+  // over top of that a moment later. Simplest fix isn't making that
+  // field reactive to an external apply - it's just never letting both
+  // be open at the same time.
+  const [docMenuOpenPath, setDocMenuOpenPath] = useState(null)
   // Which top-level menubar menu (File/Help) is open, or null - lifted up
   // here rather than kept local to each menu so the two can coordinate:
   // once one is open ("menu mode"), hovering the other should switch
@@ -332,6 +343,20 @@ export default function App() {
     }
   }
 
+  // Keeps the Defaults dialog and any open per-document DocumentMenu
+  // mutually exclusive (see docMenuOpenPath's own comment for why) -
+  // opening Defaults closes whichever file's menu was open; see
+  // toggleDocMenu below for the other direction.
+  function openDefaults() {
+    setDocMenuOpenPath(null)
+    setDefaultsOpen(true)
+  }
+
+  function toggleDocMenu(path) {
+    setDefaultsOpen(false)
+    setDocMenuOpenPath((p) => (p === path ? null : path))
+  }
+
   useEffect(() => {
     currentRef.current = current
   }, [current])
@@ -356,7 +381,7 @@ export default function App() {
   useEffect(() => {
     const offOpen = window.runtime?.EventsOn('menu:open', pickFile)
     const offClose = window.runtime?.EventsOn('menu:close', () => closePath(currentRef.current))
-    const offDefaults = window.runtime?.EventsOn('menu:defaults', () => setDefaultsOpen(true))
+    const offDefaults = window.runtime?.EventsOn('menu:defaults', openDefaults)
     const offAbout = window.runtime?.EventsOn('menu:about', () => setAboutOpen(true))
     return () => {
       offOpen?.()
@@ -427,7 +452,7 @@ export default function App() {
             setActiveMenu={setActiveMenu}
             onOpen={pickFile}
             onClose={() => closePath(current)}
-            onDefaults={() => setDefaultsOpen(true)}
+            onDefaults={openDefaults}
           />
           <HelpMenu
             activeMenu={activeMenu}
@@ -536,6 +561,8 @@ export default function App() {
           building={buildingPaths.has(f.path)}
           format={f.format}
           rev={f.rev}
+          docMenuOpen={docMenuOpenPath === f.path}
+          onToggleDocMenu={() => toggleDocMenu(f.path)}
         />
       ))}
       {modalPath !== null && (
@@ -776,7 +803,7 @@ function WarningIcon() {
 // top-right corner, ignoring whatever the inner viewer scrolls to - an
 // absolutely-positioned child of the *scrolling* element itself would
 // scroll away with the content instead of staying put.
-function ScorePanel({ path, active, error, pages, building, format, rev }) {
+function ScorePanel({ path, active, error, pages, building, format, rev, docMenuOpen, onToggleDocMenu }) {
   const ref = useRef(null)
 
   useEffect(() => {
@@ -842,7 +869,7 @@ function ScorePanel({ path, active, error, pages, building, format, rev }) {
 
   return (
     <div className="panelWrap" style={{ display: active ? 'flex' : 'none' }}>
-      <DocumentMenu path={path} />
+      <DocumentMenu path={path} open={docMenuOpen} onToggle={onToggleDocMenu} />
       {content}
     </div>
   )
@@ -851,10 +878,11 @@ function ScorePanel({ path, active, error, pages, building, format, rev }) {
 // The per-document hamburger: LilyPond version and output format are
 // settings for *this one file*, not shared across every open tab, so the
 // menu lives on the document panel itself (top-right, floating over the
-// content) rather than in the app's header.
-function DocumentMenu({ path }) {
-  const [open, setOpen] = useState(false)
-
+// content) rather than in the app's header. open/onToggle come from App
+// (see docMenuOpenPath) rather than being local state here, so opening
+// this can close the Defaults dialog (and vice versa) - see
+// docMenuOpenPath's own comment for why that matters.
+function DocumentMenu({ path, open, onToggle }) {
   // This standalone hamburger stays mounted (just hidden, not removed)
   // even while open - .dropdown is position: absolute, so it doesn't
   // contribute to docMenuWrap's flow height on its own; without something
@@ -870,7 +898,7 @@ function DocumentMenu({ path }) {
       <div
         className="hamburger"
         style={open ? { visibility: 'hidden' } : undefined}
-        onClick={() => setOpen((v) => !v)}
+        onClick={onToggle}
         title="Document settings"
       >
         ☰
@@ -882,8 +910,8 @@ function DocumentMenu({ path }) {
               listener turned out not to reliably dismiss this menu on an
               outside click, where the overlay click handler already in
               use elsewhere does. */}
-          <div className="menuScrim" onClick={() => setOpen(false)} />
-          <VersionMenu filePath={path} onToggle={() => setOpen(false)} />
+          <div className="menuScrim" onClick={onToggle} />
+          <VersionMenu filePath={path} onToggle={onToggle} />
         </>
       )}
     </div>
@@ -1252,6 +1280,7 @@ function VersionMenu({ filePath, onToggle }) {
 function DefaultsModal({ onClose }) {
   async function applyToAll() {
     await fetch('/api/defaults/apply-all', { method: 'POST' })
+    onClose()
   }
 
   return (

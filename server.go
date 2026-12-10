@@ -532,15 +532,18 @@ func (s *server) handleDefaultsApplyAll(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *server) applyDefaultsToAll() {
-	lily := s.scores.defaultLilyValue()
-	format := s.scores.defaultFormatValue()
+	// The whole defaults blob, copied onto each file's settings in one
+	// shot (see docSettings/score.applySettings) - not one field at a
+	// time. Enumerating fields here by hand is exactly what let publishTo
+	// silently fall through the cracks when it was added as a per-doc
+	// setting after this function was first written: a new field in
+	// docSettings now reaches this loop automatically, with nothing here
+	// needing to change.
+	defaults := s.scores.defaultsValue()
 	for _, p := range s.scores.list() {
-		sc, ok := s.scores.get(p)
-		if !ok {
-			continue
+		if sc, ok := s.scores.get(p); ok {
+			sc.applySettings(defaults)
 		}
-		sc.setLily(lily)
-		sc.setWantFormat(format)
 	}
 	s.scores.persistOpenFiles()
 
