@@ -395,6 +395,27 @@ export default function App() {
           colorBorder: '#666',
           colorBorderSecondary: '#555',
         },
+        components: {
+          Tabs: {
+            // The active tab's label defaults to colorPrimary (antd's
+            // accent blue) - reads harshly bright against this app's
+            // near-black background compared to everything else, which
+            // is all plain grays/white (see #root in App.css). Plain
+            // white instead, same as every other active/selected bit of
+            // chrome here - the active tab is already distinguished by
+            // its own background/ink-bar, doesn't need the text color
+            // doing it too.
+            itemColor: '#ccc',
+            itemHoverColor: '#fff',
+            itemSelectedColor: '#fff',
+            // Inactive tabs' own default (colorFillAlter) is close
+            // enough to colorBgContainer (the active tab/panel's #1e1e1e)
+            // to barely read as a separate tab at a glance - lighter,
+            // matching the contrast the old hand-rolled tabs had between
+            // active/inactive.
+            cardBg: '#3a3a3a',
+          },
+        },
       }}
     >
       <div className="app" onDragOver={onDragOver} onDrop={onDrop}>
