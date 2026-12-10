@@ -242,6 +242,42 @@
   color: #fff;
 }
 
+/* A bigger, visible stand-in for Wails' own 6px invisible edge-resize
+   zone (see startResize in App.jsx) - that zone is real and already
+   works, just thin enough to be hard to land on, especially corner-wise.
+   z-index above .modalOverlay's 10 so resizing still works with a modal
+   open. clip-path trims the square box down to the usual triangular
+   corner-grip shape; the stripes are just a diagonal hatch, not an exact
+   icon, so they read as "grabbable" without trying to be pixel-faithful
+   to any specific OS. */
+.resizeGrip {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  z-index: 11;
+  cursor: se-resize;
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.35) 0px,
+    rgba(255, 255, 255, 0.35) 1.5px,
+    transparent 1.5px,
+    transparent 4px
+  );
+}
+
+.resizeGrip:hover {
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.65) 0px,
+    rgba(255, 255, 255, 0.65) 1.5px,
+    transparent 1.5px,
+    transparent 4px
+  );
+}
+
 /* Wraps each document's viewer/error content plus its DocumentMenu overlay.
    position: relative here (not on the scrolling .viewer/.pdfViewer/
    .buildError itself) is what lets the hamburger stay fixed in the corner

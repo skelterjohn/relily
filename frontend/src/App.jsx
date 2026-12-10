@@ -385,6 +385,31 @@ export default function App() {
     }
   }
 
+  // Frameless windows (see main.go's Frameless: true, non-macOS only - see
+  // nativeMenu) already get an edge-resize zone for free from Wails itself
+  // (a window-wide mousemove listener watching for the cursor coming
+  // within 6px of the outer edge), but 6px is thin enough - especially
+  // for the corner's diagonal case - to be hard to land on reliably. This
+  // calls the exact same native resize Wails' own edge detection would
+  // (window.WailsInvoke("resize:<edge>"), handled on the Go side in both
+  // the Windows and Linux frontends - see internal/frontend/desktop/{windows,linux}/frontend.go's
+  // "resize:" message handling), just from a deliberately bigger, visible
+  // grip instead of waiting for the cursor to land in that thin zone.
+  //
+  // stopPropagation matters here, not just preventDefault: our 16px grip
+  // overlaps that same native 6px zone, so Wails' own window-level
+  // mousedown listener sees this click too - and since its own edge
+  // detection is independent of ours, it can decide the cursor is only
+  // within range of the *bottom* edge (not the right one) and fire a
+  // second, conflicting "resize:s-resize" right after this one, which is
+  // what was making resize work vertically but not horizontally. Stopping
+  // the event here keeps that listener from ever seeing it.
+  function startResize(e) {
+    e.preventDefault()
+    e.stopPropagation()
+    window.WailsInvoke?.('resize:se-resize')
+  }
+
   return (
     <div className="app" onDragOver={onDragOver} onDrop={onDrop}>
       {/* Replaces the native title bar (see main.go's Frameless: true,
@@ -436,6 +461,7 @@ export default function App() {
           </div>
         </div>
       )}
+      {!nativeMenu && <div className="resizeGrip" onMouseDown={startResize} title="Drag to resize" />}
       {/* Rows are computed in JS (see recomputeTabRows), not CSS flex-wrap -
           each .tabRow below is a non-wrapping flex box, so moving one
           (to keep the active tab's row at the bottom) can't bleed into
