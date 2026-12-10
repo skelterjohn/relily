@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { ConfigProvider, Tabs, theme as antdTheme } from 'antd'
+import { DndContext, PointerSensor, useSensor } from '@dnd-kit/core'
+import { SortableContext, arrayMove, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
+import { CSS as dndCSS } from '@dnd-kit/utilities'
 import './App.css'
 
 // ?url (Vite) bundles the worker as its own asset and gives back a path
@@ -33,12 +37,6 @@ export default function App() {
   // straight to it, the way a native menu bar behaves.
   const [activeMenu, setActiveMenu] = useState(null)
   const [nativeMenu, setNativeMenu] = useState(false) // true on macOS - see Platform() below
-  const [draggedPath, setDraggedPath] = useState(null) // tab currently being dragged, or null
-  const [dragOverPath, setDragOverPath] = useState(null) // tab currently being dragged over, for the drop-position indicator
-  const [tabRows, setTabRows] = useState([]) // paths, grouped into display rows - see recomputeTabRows
-  const [addFitsLastRow, setAddFitsLastRow] = useState(true) // whether the "+" button fits on tabRows' last row, or needs its own
-  const tabsRef = useRef(null)
-  const tabAddRef = useRef(null)
   const requestedRef = useRef(new Set())
   const buildingRef = useRef(new Set()) // paths that were building as of the last poll
   const currentRef = useRef(null) // mirrors `current`, for the native-menu event handlers below (set up once, so they'd otherwise close over a stale value)
@@ -172,167 +170,28 @@ export default function App() {
     setCurrent((prev) => (prev === path ? (data[0]?.path ?? null) : prev))
   }
 
-  async function closeTab(e, path) {
-    e.stopPropagation()
-    await closePath(path)
-  }
-
-  // Drag-to-reorder for the tab strip. Deliberately not using
-  // dataTransfer to carry the dragged path - this is a same-page,
-  // same-React-tree drag, so draggedPath (component state) already
-  // tracks it, and dataTransfer's own payload only matters for a drag
-  // that crosses into a different drop target (a different app/window,
-  // or the OS's own file-drop handling here - see onDrop on .app, which a
-  // tab's own onDrop stops from firing via stopPropagation).
-  function tabDragStart(e, path) {
-    setDraggedPath(path)
-    e.dataTransfer.effectAllowed = 'move'
-  }
-
-  function tabDragOver(e, path) {
-    e.preventDefault() // required for onDrop to fire at all on this element
-    if (path !== draggedPath) setDragOverPath(path)
-  }
-
-  async function tabDrop(e, path) {
-    e.preventDefault()
-    e.stopPropagation()
-    const from = draggedPath
-    setDraggedPath(null)
-    setDragOverPath(null)
-    if (!from || from === path) return
-
-    // Optimistic reorder - moves `from` to just before `path` in the
-    // existing `files` array - so the tab visibly jumps immediately
-    // rather than waiting on a round trip and the next 1s poll. /api/reorder
-    // persists the same order server-side so later polls don't snap it back.
+  // Drag-to-reorder for the tab strip - see the Tabs element's
+  // renderTabBar below for how dnd-kit actually wires dragging up to
+  // this. Reordering within `files` directly (rather than computing a
+  // path-only order array first) since dnd-kit's arrayMove already
+  // operates on the same kind of array a reorder needs.
+  async function reorderTabs(fromPath, toPath) {
+    if (fromPath === toPath) return
     const order = files.map((f) => f.path)
-    const without = order.filter((p) => p !== from)
-    const to = without.indexOf(path)
-    without.splice(to, 0, from)
-    setFiles((prev) => without.map((p) => prev.find((f) => f.path === p)))
-
+    const from = order.indexOf(fromPath)
+    const to = order.indexOf(toPath)
+    if (from === -1 || to === -1) return
+    const next = arrayMove(order, from, to)
+    // Optimistic reorder - moves the tab visibly immediately rather than
+    // waiting on a round trip and the next 1s poll. /api/reorder persists
+    // the same order server-side so later polls don't snap it back.
+    setFiles((prev) => next.map((p) => prev.find((f) => f.path === p)))
     await fetch('/api/reorder', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ order: without }),
+      body: JSON.stringify({ order: next }),
     })
   }
-
-  function tabDragEnd() {
-    setDraggedPath(null)
-    setDragOverPath(null)
-  }
-
-  // Keeps whichever row the active tab lands in pinned to the bottom, once
-  // there are enough tabs to wrap into more than one row. .tab.active's
-  // border-bottom:none/margin-bottom:-1px trick (see App.css) merges it
-  // visually into the panel below - that only reads right when nothing
-  // sits between the active tab and the panel, i.e. its row has to be the
-  // last one.
-  //
-  // Packs rows ourselves from measured tab widths, rather than leaning on
-  // CSS flex-wrap + `order` to move a row - tried that first, and it
-  // doesn't actually work: order only controls *sequence*, and flex-wrap
-  // re-decides line breaks from scratch over that new sequence by raw
-  // cumulative width, not by preserving the original groupings. Moving
-  // the active row's `order` to the end let *other* tabs bleed into its
-  // line (or vice versa) whenever that row wasn't exactly full width,
-  // which is most of the time - the visible symptom was the wrong tab
-  // ending up on the bottom row. Computing the row membership explicitly
-  // (below) and rendering each row as its own non-wrapping flex box (see
-  // .tabRow in App.css) sidesteps that: moving a whole row-div can't bleed
-  // into another one, since there's no wrapping left for the browser to
-  // redo.
-  function recomputeTabRows(activePath) {
-    const container = tabsRef.current
-    if (!container || files.length === 0) {
-      setTabRows([])
-      setAddFitsLastRow(true)
-      return
-    }
-    const tabEls = Array.from(container.querySelectorAll('.tab'))
-    const widths = {}
-    for (const el of tabEls) widths[el.dataset.path] = el.getBoundingClientRect().width
-    const addWidth = tabAddRef.current ? tabAddRef.current.getBoundingClientRect().width : 0
-
-    const style = getComputedStyle(container)
-    const availableWidth =
-      container.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0')
-    const GAP = 4 // matches .tabRow's own CSS gap
-
-    // Greedy-pack in `files`' own order (i.e. drag order - see
-    // tabDrop) - not a layout measurement of any previous row structure,
-    // so this is always computed fresh from the canonical order, never
-    // compounding a previous swap.
-    const naturalRows = [[]]
-    let rowWidth = 0
-    for (const f of files) {
-      const w = widths[f.path] ?? 0
-      const row = naturalRows[naturalRows.length - 1]
-      const addedWidth = row.length === 0 ? w : w + GAP
-      if (row.length > 0 && rowWidth + addedWidth > availableWidth) {
-        naturalRows.push([f.path])
-        rowWidth = w
-      } else {
-        row.push(f.path)
-        rowWidth += addedWidth
-      }
-    }
-
-    let displayRows = naturalRows
-    const activeRow = naturalRows.findIndex((row) => row.includes(activePath))
-    if (activeRow !== -1 && activeRow !== naturalRows.length - 1) {
-      displayRows = [
-        ...naturalRows.slice(0, activeRow),
-        ...naturalRows.slice(activeRow + 1),
-        naturalRows[activeRow],
-      ]
-    }
-
-    const lastRow = displayRows[displayRows.length - 1]
-    const lastRowWidth = lastRow.reduce(
-      (sum, p, i) => sum + (widths[p] ?? 0) + (i > 0 ? GAP : 0),
-      0,
-    )
-    const fits = lastRowWidth + (lastRow.length ? GAP : 0) + addWidth <= availableWidth
-
-    setTabRows(displayRows)
-    setAddFitsLastRow(fits)
-  }
-
-  // Layout effect (not a plain effect) so this resolves before paint - a
-  // plain effect would let the pre-swap layout flash on screen first.
-  useLayoutEffect(() => {
-    recomputeTabRows(current)
-  }, [files, current])
-
-  // recomputeTabRows is a plain function, redefined fresh every render (it
-  // closes over `files`) - mirrored into a ref, updated on every render,
-  // so the long-lived ResizeObserver callback below always calls the
-  // *current* version instead of whatever it closed over at setup time.
-  // Without this it keeps calling the version from its very first render,
-  // forever seeing that render's files (`[]`, before the first /api/files
-  // poll had even landed) - which hits the `files.length === 0` branch and
-  // wipes tabRows to empty on every resize-observer firing (including ones
-  // this component causes itself, e.g. a row being added), and the next
-  // 1s poll's useLayoutEffect above then recomputes the real rows again -
-  // which is exactly the whole tab strip flickering empty/full on a loop.
-  const recomputeTabRowsRef = useRef(null)
-  recomputeTabRowsRef.current = recomputeTabRows
-
-  // Also recompute on resize (not just on files/current changing) - the
-  // window getting narrower/wider is what actually changes how many tabs
-  // fit per row. currentRef, not `current` directly, since this observer
-  // is set up once on mount and would otherwise close over whatever
-  // `current` was at that moment.
-  useEffect(() => {
-    const container = tabsRef.current
-    if (!container || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => recomputeTabRowsRef.current?.(currentRef.current))
-    ro.observe(container)
-    return () => ro.disconnect()
-  }, [])
 
   async function pickFile() {
     // Only present when running inside the Wails desktop shell, which can
@@ -457,158 +316,187 @@ export default function App() {
     window.WailsInvoke?.('resize:se-resize')
   }
 
+  // The tab strip itself - antd's Tabs (type="editable-card" gets us a
+  // close "x" and a "+" add button for free) used purely as a styled tab
+  // switcher: its own content area is hidden via CSS (.relilyTabs
+  // .ant-tabs-body-holder in App.css) since the actual per-document
+  // content is ScorePanel below, kept persistently mounted across tab
+  // switches for its own reasons (scroll position - see ScorePanel's own
+  // comment) that have nothing to do with how the tab buttons render.
+  const tabItems = useMemo(
+    () =>
+      files.map((f) => ({
+        key: f.path,
+        label: (
+          <span className="tabLabel">
+            <span
+              className="tabIconWrap"
+              onClick={(e) => {
+                e.stopPropagation()
+                setLogPath(f.path)
+              }}
+              title="Show build output"
+            >
+              <TabStatusIcon file={f} />
+            </span>
+            {f.error && <span className="tabErrorMarker" />}
+            {f.name}
+          </span>
+        ),
+      })),
+    [files],
+  )
+
+  function onTabEdit(targetKey, action) {
+    // antd's convention: for 'add', targetKey is actually the click
+    // event, not a key - there's nothing per-tab about adding one.
+    if (action === 'add') {
+      pickFile()
+    } else {
+      closePath(targetKey)
+    }
+  }
+
+  // Drag-to-reorder via dnd-kit, wrapping antd's own tab bar rather than
+  // replacing it - this is antd's own documented pattern for reordering
+  // Tabs (ant.design/components/tabs, "Drag to reorder tabs"). The 4px
+  // activation distance keeps an ordinary click-to-switch-tabs from ever
+  // registering as a drag.
+  const dndSensor = useSensor(PointerSensor, { activationConstraint: { distance: 4 } })
+
+  function onTabDragEnd(event) {
+    const { active, over } = event
+    if (over && active.id !== over.id) reorderTabs(active.id, over.id)
+  }
+
+  function renderTabBar(tabBarProps, DefaultTabBar) {
+    return (
+      <DndContext sensors={[dndSensor]} onDragEnd={onTabDragEnd}>
+        <SortableContext items={files.map((f) => f.path)} strategy={horizontalListSortingStrategy}>
+          <DefaultTabBar {...tabBarProps}>{(node) => <DraggableTabNode id={node.key}>{node}</DraggableTabNode>}</DefaultTabBar>
+        </SortableContext>
+      </DndContext>
+    )
+  }
+
   return (
-    <div className="app" onDragOver={onDragOver} onDrop={onDrop}>
-      {/* Replaces the native title bar (see main.go's Frameless: true,
+    // antd components (just Tabs, for now) are themed via tokens here
+    // rather than CSS overrides, to actually get the "well-worn library"
+    // benefit instead of just re-fighting antd's own styles - dark
+    // algorithm as the base (this app is dark-only, see #root in
+    // App.css), with colorBgContainer/colorBorder nudged to match the
+    // existing chrome's own grays rather than antd's default dark
+    // palette, which read a little blue-tinted next to it.
+    <ConfigProvider
+      theme={{
+        algorithm: antdTheme.darkAlgorithm,
+        token: {
+          colorBgContainer: '#1e1e1e',
+          colorBorder: '#666',
+          colorBorderSecondary: '#555',
+        },
+      }}
+    >
+      <div className="app" onDragOver={onDragOver} onDrop={onDrop}>
+        {/* Replaces the native title bar (see main.go's Frameless: true,
           only on non-macOS - macOS keeps its real title bar plus the
           native menu, see the nativeMenu check above). Most of this row
           is a drag handle (the --wails-draggable: drag CSS custom
           property, Wails' own default), so dragging it moves the window
           same as a real title bar would; double-click maximizes/restores,
           also matching a real one. */}
-      {!nativeMenu && (
-        <div className="menubar" onDoubleClick={() => window.runtime?.WindowToggleMaximise()}>
-          <img className="menubarLogo" src="/logo.svg" alt="" />
-          <FileMenu
-            activeMenu={activeMenu}
-            setActiveMenu={setActiveMenu}
-            onOpen={pickFile}
-            onClose={() => closePath(current)}
-            onDefaults={openDefaults}
-          />
-          <HelpMenu
-            activeMenu={activeMenu}
-            setActiveMenu={setActiveMenu}
-            onAbout={() => setAboutOpen(true)}
-          />
-          {/* Centered independently of the (unequal-width) logo/File group
-              on the left and window controls on the right - a real title
-              bar centers its title the same way, which this replaces (see
-              main.go's Frameless: true). pointer-events: none so it's
-              still just drag handle underneath, not an extra click target. */}
-          <div className="menubarTitle">{windowTitle}</div>
-          <div className="windowControls">
-            <div
-              className="winBtn"
-              onClick={() => window.runtime?.WindowMinimise()}
-              title="Minimize"
-            >
-              &#x2013;
-            </div>
-            <div
-              className="winBtn"
-              onClick={() => window.runtime?.WindowToggleMaximise()}
-              title="Maximize"
-            >
-              &#x25a1;
-            </div>
-            <div className="winBtn winBtnClose" onClick={() => window.runtime?.Quit()} title="Close">
-              &#x2715;
-            </div>
-          </div>
-        </div>
-      )}
-      {!nativeMenu && <div className="resizeGrip" onMouseDown={startResize} title="Drag to resize" />}
-      {/* Rows are computed in JS (see recomputeTabRows), not CSS flex-wrap -
-          each .tabRow below is a non-wrapping flex box, so moving one
-          (to keep the active tab's row at the bottom) can't bleed into
-          its neighbor the way reflowing a flex-wrap container could. */}
-      <div className="tabs" ref={tabsRef}>
-        {/* tabRows is empty before the first layout pass and whenever no
-            files are open - still need one (empty) row so the "+" button
-            below has somewhere to render instead of vanishing. */}
-        {(tabRows.length ? tabRows : [[]]).map((row, i, rows) => (
-          <div className="tabRow" key={i}>
-            {row.map((path) => {
-              const f = files.find((x) => x.path === path)
-              if (!f) return null
-              return (
-                <div
-                  key={f.path}
-                  data-path={f.path}
-                  className={
-                    'tab' +
-                    (f.path === current ? ' active' : '') +
-                    (f.error ? ' error' : '') +
-                    (f.path === draggedPath ? ' dragging' : '') +
-                    (f.path === dragOverPath ? ' dragOver' : '')
-                  }
-                  draggable
-                  onDragStart={(e) => tabDragStart(e, f.path)}
-                  onDragOver={(e) => tabDragOver(e, f.path)}
-                  onDragLeave={() => setDragOverPath((p) => (p === f.path ? null : p))}
-                  onDrop={(e) => tabDrop(e, f.path)}
-                  onDragEnd={tabDragEnd}
-                  onClick={() => setCurrent(f.path)}
-                >
-                  <span
-                    className="tabIconWrap"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setLogPath(f.path)
-                    }}
-                    title="Show build output"
-                  >
-                    <TabStatusIcon file={f} />
-                  </span>
-                  <span className="tabLabel">{f.name}</span>
-                  <span className="tabClose" onClick={(e) => closeTab(e, f.path)}>
-                    ×
-                  </span>
-                </div>
-              )
-            })}
-            {i === rows.length - 1 && addFitsLastRow && (
-              <div className="tabAdd" ref={tabAddRef} onClick={pickFile} title="Open a file">
-                +
+        {!nativeMenu && (
+          <div className="menubar" onDoubleClick={() => window.runtime?.WindowToggleMaximise()}>
+            <img className="menubarLogo" src="/logo.svg" alt="" />
+            <FileMenu
+              activeMenu={activeMenu}
+              setActiveMenu={setActiveMenu}
+              onOpen={pickFile}
+              onClose={() => closePath(current)}
+              onDefaults={openDefaults}
+            />
+            <HelpMenu
+              activeMenu={activeMenu}
+              setActiveMenu={setActiveMenu}
+              onAbout={() => setAboutOpen(true)}
+            />
+            {/* Centered independently of the (unequal-width) logo/File group
+                on the left and window controls on the right - a real title
+                bar centers its title the same way, which this replaces (see
+                main.go's Frameless: true). pointer-events: none so it's
+                still just drag handle underneath, not an extra click target. */}
+            <div className="menubarTitle">{windowTitle}</div>
+            <div className="windowControls">
+              <div
+                className="winBtn"
+                onClick={() => window.runtime?.WindowMinimise()}
+                title="Minimize"
+              >
+                &#x2013;
               </div>
-            )}
-          </div>
-        ))}
-        {!addFitsLastRow && (
-          <div className="tabRow">
-            <div className="tabAdd" ref={tabAddRef} onClick={pickFile} title="Open a file">
-              +
+              <div
+                className="winBtn"
+                onClick={() => window.runtime?.WindowToggleMaximise()}
+                title="Maximize"
+              >
+                &#x25a1;
+              </div>
+              <div className="winBtn winBtnClose" onClick={() => window.runtime?.Quit()} title="Close">
+                &#x2715;
+              </div>
             </div>
           </div>
         )}
+        {!nativeMenu && <div className="resizeGrip" onMouseDown={startResize} title="Drag to resize" />}
+        <Tabs
+          className="relilyTabs"
+          type="editable-card"
+          size="small"
+          hideAdd={false}
+          activeKey={current}
+          items={tabItems}
+          onChange={setCurrent}
+          onEdit={onTabEdit}
+          renderTabBar={renderTabBar}
+          addIcon={<span title="Open a file">+</span>}
+        />
+        {files.map((f) => (
+          <ScorePanel
+            key={f.path}
+            path={f.path}
+            active={f.path === current}
+            error={f.error}
+            pages={pagesByPath[f.path]}
+            building={buildingPaths.has(f.path)}
+            format={f.format}
+            rev={f.rev}
+            zoom={f.zoom}
+            stretchToFit={f.stretchToFit}
+            paging={f.paging}
+            pageTurnAfter={f.pageTurnAfter}
+            docMenuOpen={docMenuOpenPath === f.path}
+            onToggleDocMenu={() => toggleDocMenu(f.path)}
+          />
+        ))}
+        {modalPath !== null && (
+          <OpenFileModal
+            initialPath={modalPath}
+            onClose={() => setModalPath(null)}
+            onOpen={openPath}
+          />
+        )}
+        {logPath !== null && <LogModal path={logPath} onClose={() => setLogPath(null)} />}
+        {defaultsOpen && <DefaultsModal onClose={() => setDefaultsOpen(false)} />}
+        {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
+        {/* Shared across both menubar menus now (rather than one scrim per
+            menu) since only one of them can ever be open at once - clicking
+            anywhere outside either menu closes whichever is open. Position:
+            fixed means nesting location doesn't matter for where it
+            actually paints; see .fileMenuButton's own z-index for why it
+            stays clickable/hoverable *through* this despite that. */}
+        {activeMenu && <div className="menuScrim" onClick={() => setActiveMenu(null)} />}
       </div>
-      {files.map((f) => (
-        <ScorePanel
-          key={f.path}
-          path={f.path}
-          active={f.path === current}
-          error={f.error}
-          pages={pagesByPath[f.path]}
-          building={buildingPaths.has(f.path)}
-          format={f.format}
-          rev={f.rev}
-          zoom={f.zoom}
-          stretchToFit={f.stretchToFit}
-          paging={f.paging}
-          pageTurnAfter={f.pageTurnAfter}
-          docMenuOpen={docMenuOpenPath === f.path}
-          onToggleDocMenu={() => toggleDocMenu(f.path)}
-        />
-      ))}
-      {modalPath !== null && (
-        <OpenFileModal
-          initialPath={modalPath}
-          onClose={() => setModalPath(null)}
-          onOpen={openPath}
-        />
-      )}
-      {logPath !== null && <LogModal path={logPath} onClose={() => setLogPath(null)} />}
-      {defaultsOpen && <DefaultsModal onClose={() => setDefaultsOpen(false)} />}
-      {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
-      {/* Shared across both menubar menus now (rather than one scrim per
-          menu) since only one of them can ever be open at once - clicking
-          anywhere outside either menu closes whichever is open. Position:
-          fixed means nesting location doesn't matter for where it
-          actually paints; see .fileMenuButton's own z-index for why it
-          stays clickable/hoverable *through* this despite that. */}
-      {activeMenu && <div className="menuScrim" onClick={() => setActiveMenu(null)} />}
-    </div>
+    </ConfigProvider>
   )
 }
 
@@ -783,6 +671,26 @@ function LogModal({ path, onClose }) {
       </div>
     </div>
   )
+}
+
+// Wraps one antd tab button (the whole node rc-component/tabs would have
+// rendered - see App's renderTabBar) to make it a dnd-kit sortable item.
+// cloneElement injects the ref/style/listeners dnd-kit needs directly
+// onto that existing node rather than adding another DOM layer around
+// it - a plain wrapping <div> here would break antd's own tab-strip
+// layout assumptions (gaps, the active tab's ink bar position, etc.),
+// since those are computed against the actual .ant-tabs-tab elements
+// being direct children of the nav list, not grandchildren.
+function DraggableTabNode({ id, children }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
+  const style = {
+    ...children.props.style,
+    transform: dndCSS.Translate.toString(transform),
+    transition,
+    cursor: 'move',
+    ...(isDragging ? { zIndex: 1 } : {}),
+  }
+  return cloneElement(children, { style, ref: setNodeRef, ...attributes, ...listeners })
 }
 
 // Building takes priority over a stale error/success from the previous

@@ -9,57 +9,30 @@
   height: 100%;
 }
 
-/* A column of .tabRow strips, not a single flex-wrap row - which row
-   each tab lands in is decided in JS (see recomputeTabRows in App.jsx),
-   not by the browser's own wrapping, so that keeping the active tab's
-   row at the bottom can just reorder whole rows instead of fighting
-   flex-wrap's own reflow. */
-.tabs {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 8px 0;
-  background: #4a4a4a;
-  border-bottom: 1px solid white;
-  flex: 0 0 auto;
+/* The tab strip is antd's own <Tabs> now (App.jsx) - themed mostly via
+   ConfigProvider tokens rather than overrides here, which is the actual
+   point of using a well-worn library instead of the bespoke multi-row/
+   drag-reorder implementation this replaced. What's left here is just
+   the handful of things antd has no prop for: this app renders its own
+   per-document panels below the tab strip instead of handing antd's
+   Tabs any `children` to manage, so its otherwise-empty content area
+   needs hiding; and "this tab's file failed to build" has no antd
+   concept to hook, so it's flagged by a hidden marker element inside
+   the tab's label (see TabStatusIcon's caller in App.jsx) and matched
+   with :has() - the Chromium version WebView2 ships easily supports it,
+   so there's no cross-browser reason to reach for a heavier mechanism. */
+.relilyTabs .ant-tabs-body-holder {
+  display: none;
 }
 
-.tabRow {
-  display: flex;
-  gap: 4px;
-}
-
-.tab {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px 6px 12px;
-  border-radius: 4px 4px 0 0;
-  cursor: pointer;
-  background: #3a3a3a;
-  border: 1px solid transparent;
-}
-
-.tab.active {
-  background: #1e1e1e;
-  border: 1px solid white;
-  border-bottom: none;
-  margin-bottom: -1px;
-}
-
-.tab.error {
+.relilyTabs .ant-tabs-tab:has(.tabErrorMarker) {
   background: #7a2020;
 }
 
-.tab.dragging {
-  opacity: 0.4;
-}
-
-/* Marks where the dragged tab would land, not the tab under the cursor
-   itself - always "insert before" (see tabDrop), so the indicator belongs
-   on the left edge regardless of which side the drag approached from. */
-.tab.dragOver {
-  border-left: 2px solid #2d6cdf;
+.tabLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* Same class list applied to both the SVG icons and the spinner span so
@@ -97,31 +70,6 @@
 
 .tabIconWrap:hover {
   background: rgba(255, 255, 255, 0.15);
-}
-
-.tabClose {
-  line-height: 1;
-  padding: 1px 4px;
-  border-radius: 3px;
-  opacity: 0.6;
-}
-
-.tabClose:hover {
-  opacity: 1;
-  background: rgba(255, 255, 255, 0.15);
-}
-
-.tabAdd {
-  padding: 6px 14px;
-  border-radius: 4px 4px 0 0;
-  cursor: pointer;
-  background: #3a3a3a;
-  border: 1px solid transparent;
-  color: #ccc;
-}
-
-.tabAdd:hover {
-  background: #5a5a5a;
 }
 
 /* Stands in for the native title bar removed via main.go's Frameless:
