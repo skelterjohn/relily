@@ -1,4 +1,4 @@
-import { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { ConfigProvider, Tabs, theme as antdTheme } from 'antd'
@@ -778,6 +778,24 @@ function ScorePanel({
   // useEffect below and the matching PdfPanel comment on stretchToFitRef's
   // use. Null until the first measurement lands (nothing to apply yet).
   const [viewerSize, setViewerSize] = useState(null)
+  // Tracks .viewer's own scroll position continuously (via onScroll
+  // below), not just read once - see the matching scrollRef comment on
+  // PdfPanel for why continuous tracking matters, not just a one-off
+  // read. Restored right after `pages` changes (a rebuild finishing):
+  // each .page div keeps the same key/identity across a rebuild, but
+  // dangerouslySetInnerHTML replaces its *content* wholesale, and a
+  // page that's now taller/shorter than before can still shift what's
+  // sitting at the old scrollTop - restoring explicitly keeps you on
+  // the page you were checking instead of needing to scroll back down
+  // to it after every edit.
+  const scrollRef = useRef({ top: 0, left: 0 })
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || format === 'pdf') return
+    el.scrollTop = scrollRef.current.top
+    el.scrollLeft = scrollRef.current.left
+  }, [pages, format])
 
   useEffect(() => {
     const el = ref.current
@@ -870,7 +888,13 @@ function ScorePanel({
     // you'd actually turn the page.
     const horizontal = paging === 'horizontal'
     content = (
-      <div className={'viewer' + (building ? ' building' : '') + (horizontal ? ' horizontal' : '')} ref={ref}>
+      <div
+        className={'viewer' + (building ? ' building' : '') + (horizontal ? ' horizontal' : '')}
+        ref={ref}
+        onScroll={(e) => {
+          scrollRef.current = { top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft }
+        }}
+      >
         {(pages || []).map((p, i) => (
           <div
             className={'page' + (stretchToFit ? ' stretchToFit' : '')}
@@ -923,6 +947,20 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
   const containerRef = useRef(null)
   const viewerRef = useRef(null)
   const [error, setError] = useState('')
+  // `building` (a prop - see docSettings/the backend's own build state)
+  // only covers the *LilyPond* compile; it's already back to false by
+  // the time a new `rev` shows up and this panel starts its own reload
+  // (fetching the new PDF bytes, parsing them, rendering every page) -
+  // a real, visible amount of work the old (stale, pre-edit) canvases
+  // sit through undimmed otherwise, reading as "done" when it isn't
+  // yet. This covers that gap instead: true from the moment a reload
+  // for a new rev starts, back to false once its first render actually
+  // replaces the canvases (see the [path, rev] effect below) - ORed
+  // with `building` for the className below, so the one dimming
+  // overlay (.viewer.building::after in App.css) spans the *whole*
+  // edit-to-updated-pixels round trip, not just the compile half of it.
+  const [reloading, setReloading] = useState(false)
+  const dimmed = building || reloading
   // Set by the main effect below to "re-render the already-loaded
   // document at whatever size/layout zoom/stretchToFit/paging/
   // pageTurnAfter currently say" - a *separate* effect (after this
@@ -952,7 +990,6 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
   stretchToFitRef.current = stretchToFit
   pagingRef.current = paging
   pageTurnAfterRef.current = pageTurnAfter
-
   useEffect(() => {
     setError('')
     const container = containerRef.current
@@ -960,6 +997,7 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
     // rev starts at 0 before any build has finished - nothing to show yet,
     // same as an empty pages array in SVG mode.
     if (!container || !viewerEl || !(rev > 0)) return
+    setReloading(true)
 
     let cancelled = false
     let pdfDoc = null
@@ -1125,7 +1163,19 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
         canvases.push(canvas)
       }
       if (cancelled || myGeneration !== generation) return
+      // Read fresh, right before the swap - safe now that nothing
+      // clears the old canvases out from under this (a previous version
+      // did, as part of a reload's cleanup, which collapsed .viewer's
+      // scrollHeight to 0 for however long the reload took and let the
+      // browser clamp scrollTop right then; it doesn't anymore, so
+      // whatever's here now is genuinely wherever the user currently
+      // is, including anywhere they scrolled to *during* this reload).
+      const restoreTop = viewerEl.scrollTop
+      const restoreLeft = viewerEl.scrollLeft
       container.replaceChildren(...canvases)
+      viewerEl.scrollTop = restoreTop
+      viewerEl.scrollLeft = restoreLeft
+      setReloading(false)
     }
 
     // renderPages() is called detached below (not returned/awaited by
@@ -1134,7 +1184,10 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
     // rejection instead of reaching the outer .catch below.
     function runRenderPages() {
       renderPages().catch((err) => {
-        if (!cancelled) setError(err.message || String(err))
+        if (!cancelled) {
+          setError(err.message || String(err))
+          setReloading(false)
+        }
       })
     }
 
@@ -1162,7 +1215,10 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
           resizeObserver.observe(viewerEl)
         })
         .catch((err) => {
-          if (!cancelled) setError(err.message || String(err))
+          if (!cancelled) {
+            setError(err.message || String(err))
+            setReloading(false)
+          }
         })
     }
 
@@ -1180,19 +1236,42 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
       resizeObserver?.disconnect()
       activeRenderTask?.cancel()
       destroyLoadingTask(currentLoadingTask)
-      // Zeroing each canvas' dimensions releases its backing store (the
-      // actual decoded-pixel memory, the large part) immediately, rather
-      // than leaving that up to whenever GC would otherwise get around to
-      // it - a canvas is just a DOM node as far as a generic DOM-node GC
-      // pass is concerned, with no special-cased urgency for the pixel
-      // buffer it happens to own underneath.
-      for (const canvas of container.querySelectorAll('canvas')) {
+      // Deliberately *not* clearing the canvases here (a previous
+      // version did, eagerly zeroing each one's dimensions to free its
+      // backing store rather than waiting on GC) - this cleanup also
+      // runs on every single edit's rebuild (a new `rev`), not just a
+      // real close, and clearing the container here left it visibly
+      // empty (.viewer's own dark background showing through) for
+      // however long the reload took before the next render replaced
+      // it - reported as a flash to black on every edit. Leaving the
+      // stale-but-still-correct old canvases in place instead, until
+      // the new render's own container.replaceChildren (below) swaps
+      // them out atomically, trades that flash for a true unmount being
+      // very slightly slower to release its canvas memory - see the
+      // dedicated unmount-only effect right after this one, which still
+      // does that eager cleanup for the case that's actually going away
+      // rather than reloading.
+    }
+  }, [path, rev])
+
+  // Runs only on a real unmount (the file actually being closed, not
+  // just reloaded on a new `rev`) - see the [path, rev] effect's own
+  // cleanup for why that one deliberately leaves the canvases alone.
+  // Zeroing each one's dimensions here instead releases its backing
+  // store (the actual decoded-pixel memory, the large part)
+  // immediately, rather than leaving that up to whenever GC would
+  // otherwise get around to it - worth doing once the panel is actually
+  // going away for good. No need to also clear the container itself:
+  // React removes this whole subtree from the DOM as part of the same
+  // unmount.
+  useEffect(() => {
+    return () => {
+      for (const canvas of containerRef.current?.querySelectorAll('canvas') ?? []) {
         canvas.width = 0
         canvas.height = 0
       }
-      container.replaceChildren()
     }
-  }, [path, rev])
+  }, [])
 
   // See rezoomRef's own comment: re-renders the already-loaded document
   // at the new size/layout instead of fetching+parsing it over again.
@@ -1201,12 +1280,24 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
   }, [zoom, stretchToFit, paging, pageTurnAfter])
 
   return (
-    <div className={'viewer' + (building ? ' building' : '')} ref={viewerRef}>
+    <div className="viewer" ref={viewerRef}>
       {error ? (
         <pre className="buildError">{error}</pre>
       ) : (
         <div ref={containerRef} className={paging === 'horizontal' ? 'horizontal' : undefined} />
       )}
+      {/* A real element, not .viewer.building::after (SVG mode's own
+          dimming overlay, App.css) - canvases are plain DOM nodes pdf.js
+          paints into directly, imperatively swapped in via
+          replaceChildren rather than React-rendered, and (something
+          about that combination - not fully pinned down) was making the
+          pseudo-element version never actually paint visibly here, even
+          though its class was demonstrably being applied for the whole
+          multi-second reload. A sibling div rendered after containerRef
+          in source order needs no z-index to paint on top of it under
+          normal stacking - same outcome, no pseudo-element involved to
+          go missing. */}
+      {dimmed && <div className="pdfDimOverlay" />}
     </div>
   )
 }

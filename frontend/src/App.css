@@ -671,6 +671,20 @@
   pointer-events: none;
 }
 
+/* PdfPanel's own dimming overlay - a real element instead of
+   .viewer.building::after above (see its own comment in App.jsx for
+   why). position: absolute against .viewer (position: relative) same
+   as that pseudo-element would have been; inset: 0 relative to that -
+   not scoped to just the content, deliberately, since the whole
+   viewport is "don't trust this yet" while a reload is in flight, same
+   as the pseudo-element version intended. */
+.pdfDimOverlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(128, 128, 128, 0.45);
+  pointer-events: none;
+}
+
 .page + .page {
   margin-top: 16px;
 }
