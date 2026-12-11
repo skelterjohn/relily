@@ -646,7 +646,18 @@ func (ss *scoreSet) build(path string) {
 		// lands in a single "<base>.pdf" - confirmed against a real
 		// multi-score file; LilyPond concatenates them into one PDF rather
 		// than numbering separate outputs the way it does for SVG pages.
-		args = []string{"-o", s.base, s.path}
+		//
+		// -dno-point-and-click: this is the one file this app's own PDF
+		// preview and "publish" both read (score.publish just copies it
+		// verbatim) - point-and-click's clickable source-position links
+		// are never used on the PDF side even in-app (PdfPanel rasterizes
+		// each page onto a <canvas> itself; see its own comment on why
+		// that drops the annotation layer entirely), so the only thing
+		// enabling it would do here is embed the local, absolute path to
+		// this .ly file into whatever gets published/shared - explicit
+		// rather than relying on whatever a given LilyPond version
+		// currently defaults to.
+		args = []string{"-dno-point-and-click", "-o", s.base, s.path}
 	} else {
 		args = []string{"-dbackend=svg", "-dpoint-and-click", "-o", s.base, s.path}
 	}
