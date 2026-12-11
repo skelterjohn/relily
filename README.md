@@ -43,6 +43,11 @@ browser tab.
 but the resulting binary needs the real `wails build` (which sets required
 build tags) to actually run as a GUI app.
 
+## Code signing
+
+Windows builds are signed under a free [SignPath.io](https://signpath.io)
+certificate for open source projects — see [CODE_SIGNING.md](CODE_SIGNING.md).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

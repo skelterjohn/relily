@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-sign-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+
+      - name: Install NSIS
+        run: choco install nsis -y
+
+      # Builds the frontend, compiles build\bin\relily.exe, and generates
+      # build\windows\installer\wails_tools.nsh (also produces a first,
+      # unsigned installer we discard and rebuild below with the signed exe).
+      - name: Build (unsigned)
+        run: wails build -platform windows/amd64 -nsis
+
+      - name: Upload unsigned exe
+        id: upload-unsigned-exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-exe
+          path: build/bin/relily.exe
+          retention-days: 1
+
+      - name: Sign exe
+        id: sign-exe
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: relily-exe
+          github-artifact-id: ${{ steps.upload-unsigned-exe.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed/exe
+
+      - name: Replace build output with the signed exe
+        shell: pwsh
+        run: Copy-Item -Force signed\exe\relily.exe build\bin\relily.exe
+
+      # Repackages the installer around the now-signed exe, without
+      # recompiling it (which would overwrite the signature).
+      - name: Repackage installer with signed exe
+        shell: pwsh
+        working-directory: build/windows/installer
+        run: makensis -DARG_WAILS_AMD64_BINARY=..\..\bin\relily.exe project.nsi
+
+      - name: Upload unsigned installer
+        id: upload-unsigned-installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installer
+          path: build/bin/relily-amd64-installer.exe
+          retention-days: 1
+
+      - name: Sign installer
+        id: sign-installer
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: relily-installer
+          github-artifact-id: ${{ steps.upload-unsigned-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed/installer
+
+      - name: Attach signed artifacts to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: |
+            signed/exe/relily.exe
+            signed/installer/relily-amd64-installer.exe
