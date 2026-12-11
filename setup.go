@@ -101,6 +101,7 @@ func setupApp() http.Handler {
 		if e.PageTurnAfter != "" {
 			sc.setPageTurnAfter(e.PageTurnAfter)
 		}
+		sc.setScrollPosition(e.ScrollTop, e.ScrollLeft)
 	}
 	srv := newServer(scores, vc)
 

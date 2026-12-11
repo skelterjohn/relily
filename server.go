@@ -67,6 +67,7 @@ func (s *server) Mux() http.Handler {
 	mux.HandleFunc("/api/publish/run", s.handlePublishRun)
 	mux.HandleFunc("/api/zoom", s.handleZoom)
 	mux.HandleFunc("/api/paging", s.handlePaging)
+	mux.HandleFunc("/api/scroll", s.handleScroll)
 	mux.HandleFunc("/debug/goroutines", handleDebugGoroutines)
 	mux.HandleFunc("/debug/log", handleDebugLog)
 	return mux
@@ -101,17 +102,19 @@ func handleDebugLog(w http.ResponseWriter, r *http.Request) {
 }
 
 type fileInfo struct {
-	Path          string `json:"path"`
-	Name          string `json:"name"`
-	Pages         int    `json:"pages"`
-	Error         string `json:"error,omitempty"`
-	Building      bool   `json:"building"`
-	Format        string `json:"format"` // "svg" or "pdf" - whichever this file was last (or is currently being) built with
-	Rev           int    `json:"rev"`    // bumped every build attempt, so the frontend can tell "a rebuild just finished" from "nothing changed" without diffing content
-	Zoom          int    `json:"zoom"`   // percentage; always normalized (never the raw 0 "unset" value - see score.zoomValue), so the frontend never needs its own default
-	StretchToFit  bool   `json:"stretchToFit"`
-	Paging        string `json:"paging"`        // "vertical" or "horizontal"; always normalized (never "" - see score.pagingValue)
-	PageTurnAfter string `json:"pageTurnAfter"` // "odd" or "even"; always normalized (never "" - see score.pageTurnAfterValue)
+	Path          string  `json:"path"`
+	Name          string  `json:"name"`
+	Pages         int     `json:"pages"`
+	Error         string  `json:"error,omitempty"`
+	Building      bool    `json:"building"`
+	Format        string  `json:"format"` // "svg" or "pdf" - whichever this file was last (or is currently being) built with
+	Rev           int     `json:"rev"`    // bumped every build attempt, so the frontend can tell "a rebuild just finished" from "nothing changed" without diffing content
+	Zoom          int     `json:"zoom"`   // percentage; always normalized (never the raw 0 "unset" value - see score.zoomValue), so the frontend never needs its own default
+	StretchToFit  bool    `json:"stretchToFit"`
+	Paging        string  `json:"paging"`        // "vertical" or "horizontal"; always normalized (never "" - see score.pagingValue)
+	PageTurnAfter string  `json:"pageTurnAfter"` // "odd" or "even"; always normalized (never "" - see score.pageTurnAfterValue)
+	ScrollTop     float64 `json:"scrollTop"`     // last-reported viewer scroll position, in CSS pixels - see score.scrollTop's own comment for why this isn't part of the zoom/paging/... block above
+	ScrollLeft    float64 `json:"scrollLeft"`
 }
 
 func (s *server) handleFiles(w http.ResponseWriter, r *http.Request) {
@@ -146,6 +149,8 @@ func (s *server) handleFiles(w http.ResponseWriter, r *http.Request) {
 			StretchToFit:  sc.settings.StretchToFit,
 			Paging:        paging,
 			PageTurnAfter: pageTurnAfter,
+			ScrollTop:     sc.scrollTop,
+			ScrollLeft:    sc.scrollLeft,
 		})
 		sc.mu.Unlock()
 	}
@@ -549,6 +554,38 @@ func (s *server) handlePaging(w http.ResponseWriter, r *http.Request) {
 	}
 	sc.setPaging(req.Paging)
 	sc.setPageTurnAfter(req.PageTurnAfter)
+	s.scores.persistOpenFiles()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleScroll is POST-only, unlike the dual-mode GET/POST handlers above
+// - there's no per-file GET needed since the current value already rides
+// along on every /api/files poll (fileInfo.ScrollTop/ScrollLeft), and no
+// shared-default mode since a scroll position only ever means anything
+// for one specific file (see score.scrollTop's own comment). The
+// frontend debounces its own calls here (App.jsx) rather than posting on
+// every single scroll event, so persistOpenFiles below - a full rewrite
+// of openfiles.json - isn't firing anywhere near that often in practice.
+func (s *server) handleScroll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		File string  `json:"file"`
+		Top  float64 `json:"scrollTop"`
+		Left float64 `json:"scrollLeft"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	sc, ok := s.scores.get(req.File)
+	if !ok {
+		http.Error(w, "unknown file", http.StatusNotFound)
+		return
+	}
+	sc.setScrollPosition(req.Top, req.Left)
 	s.scores.persistOpenFiles()
 	w.WriteHeader(http.StatusNoContent)
 }

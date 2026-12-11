@@ -42,6 +42,19 @@ type score struct {
 	format   string        // "svg" or "pdf" - whichever format this score was *last built* with; what the frontend actually renders by (see fileInfo.Format), kept distinct from settings.WantFormat so a switch doesn't flip the viewer to a format with no output yet
 	pdfPath  string        // set when format == "pdf" and the build succeeded; empty otherwise
 	rev      int           // incremented after every build attempt, so the frontend can tell a finished rebuild from a no-op poll without comparing content
+
+	// scrollTop/scrollLeft are the viewer's last-known scroll position for
+	// this file, in CSS pixels - purely ambient state the frontend reports
+	// on every scroll (debounced - see App.jsx) and restores from on
+	// reopening, persisted the same way as everything in docSettings
+	// (openFileEntry, see persistOpenFiles) but deliberately kept outside
+	// that struct: docSettings is specifically the set of fields that have
+	// a shared *default* new files start from and that "Apply to all open
+	// files" pushes onto every open one (see docSettings' own comment) -
+	// neither makes sense for a scroll position, which is meaningless
+	// except as "wherever this one file's viewer happened to be."
+	scrollTop  float64
+	scrollLeft float64
 }
 
 // docSettings bundles the per-document settings that also have a shared
@@ -184,6 +197,23 @@ func (s *score) pageTurnAfterValue() string {
 		return "odd"
 	}
 	return s.settings.PageTurnAfter
+}
+
+// setScrollPosition/scrollPositionValue - see scrollTop/scrollLeft's own
+// comment on the score struct for why these live outside docSettings/
+// applySettings despite otherwise following the exact same
+// getter+setter+persist pattern as every field that does.
+func (s *score) setScrollPosition(top, left float64) {
+	s.mu.Lock()
+	s.scrollTop = top
+	s.scrollLeft = left
+	s.mu.Unlock()
+}
+
+func (s *score) scrollPositionValue() (top, left float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.scrollTop, s.scrollLeft
 }
 
 // applySettings overwrites every default-backed setting on this file at
@@ -421,6 +451,8 @@ func (ss *scoreSet) persistOpenFiles() {
 			StretchToFit:  s.settings.StretchToFit,
 			Paging:        s.settings.Paging,
 			PageTurnAfter: s.settings.PageTurnAfter,
+			ScrollTop:     s.scrollTop,
+			ScrollLeft:    s.scrollLeft,
 		})
 		s.mu.Unlock()
 	}

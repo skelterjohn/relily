@@ -495,6 +495,8 @@ export default function App() {
             stretchToFit={f.stretchToFit}
             paging={f.paging}
             pageTurnAfter={f.pageTurnAfter}
+            scrollTop={f.scrollTop}
+            scrollLeft={f.scrollLeft}
             docMenuOpen={docMenuOpenPath === f.path}
             onToggleDocMenu={() => toggleDocMenu(f.path)}
           />
@@ -770,6 +772,8 @@ function ScorePanel({
   stretchToFit,
   paging,
   pageTurnAfter,
+  scrollTop,
+  scrollLeft,
   docMenuOpen,
   onToggleDocMenu,
 }) {
@@ -778,18 +782,21 @@ function ScorePanel({
   // useEffect below and the matching PdfPanel comment on stretchToFitRef's
   // use. Null until the first measurement lands (nothing to apply yet).
   const [viewerSize, setViewerSize] = useState(null)
-  // Tracks .viewerScroll's own scroll position continuously (via
-  // onScroll below), not just read once - see the matching scrollRef
-  // comment on
-  // PdfPanel for why continuous tracking matters, not just a one-off
-  // read. Restored right after `pages` changes (a rebuild finishing):
+  // Tracks .viewerScroll's own scroll position continuously (via onScroll
+  // below), not just read once - needed so the useLayoutEffect right
+  // below can restore it after `pages` changes (a rebuild finishing):
   // each .page div keeps the same key/identity across a rebuild, but
-  // dangerouslySetInnerHTML replaces its *content* wholesale, and a
-  // page that's now taller/shorter than before can still shift what's
-  // sitting at the old scrollTop - restoring explicitly keeps you on
-  // the page you were checking instead of needing to scroll back down
-  // to it after every edit.
-  const scrollRef = useRef({ top: 0, left: 0 })
+  // dangerouslySetInnerHTML replaces its *content* wholesale, and a page
+  // that's now taller/shorter than before can still shift what's sitting
+  // at the old scrollTop - restoring explicitly keeps you on the page
+  // you were checking instead of needing to scroll back down to it after
+  // every edit. Seeded from the scrollTop/scrollLeft props (the file's
+  // last-persisted position - see saveScrollPosition) rather than {0,0}:
+  // useRef's initial value only ever applies on the very first render,
+  // so this restores whatever was saved from a *previous app launch* on
+  // mount, then lets the user's own scrolling (via onScroll) take over
+  // from there without this effect ever re-seeding it.
+  const scrollRef = useRef({ top: scrollTop || 0, left: scrollLeft || 0 })
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -863,6 +870,8 @@ function ScorePanel({
         stretchToFit={stretchToFit}
         paging={paging}
         pageTurnAfter={pageTurnAfter}
+        scrollTop={scrollTop}
+        scrollLeft={scrollLeft}
       />
     )
   } else {
@@ -895,7 +904,9 @@ function ScorePanel({
           className={'viewerScroll' + (horizontal ? ' horizontal' : '')}
           ref={ref}
           onScroll={(e) => {
-            scrollRef.current = { top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft }
+            const pos = { top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft }
+            scrollRef.current = pos
+            saveScrollPosition(path, pos.top, pos.left)
           }}
         >
           {(pages || []).map((p, i) => (
@@ -939,7 +950,7 @@ function ScorePanel({
 // surface pdf.js paints into directly - there's no serializable "value"
 // for React to diff against on a re-render the way there is for the SVG
 // pages' HTML strings.
-function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAfter }) {
+function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAfter, scrollTop, scrollLeft }) {
   // containerRef is the canvases' plain wrapper div, one level inside
   // .viewerScroll (viewerRef) - see the return JSX below. Its own size
   // isn't reliable for *height* (block/flex default height is its
@@ -955,6 +966,16 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
   const containerRef = useRef(null)
   const viewerRef = useRef(null)
   const [error, setError] = useState('')
+  // The file's persisted scroll position (see saveScrollPosition/
+  // fileInfo.ScrollTop) as of this component's first render - a lazy
+  // useRef init, so later polls updating the scrollTop/scrollLeft props
+  // (same value anyway, until the next debounced save lands) never
+  // re-seed this. appliedInitialScrollRef marks once renderPages (below)
+  // has actually used it for the first real render - after that, every
+  // further render reads viewerEl.scrollTop fresh instead (wherever the
+  // user's own scrolling has since taken it).
+  const initialScrollRef = useRef({ top: scrollTop || 0, left: scrollLeft || 0 })
+  const appliedInitialScrollRef = useRef(false)
   // `building` (a prop - see docSettings/the backend's own build state)
   // only covers the *LilyPond* compile; it's already back to false by
   // the time a new `rev` shows up and this panel starts its own reload
@@ -1171,15 +1192,28 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
         canvases.push(canvas)
       }
       if (cancelled || myGeneration !== generation) return
-      // Read fresh, right before the swap - safe now that nothing
-      // clears the old canvases out from under this (a previous version
-      // did, as part of a reload's cleanup, which collapsed .viewer's
-      // scrollHeight to 0 for however long the reload took and let the
-      // browser clamp scrollTop right then; it doesn't anymore, so
-      // whatever's here now is genuinely wherever the user currently
+      // The very first successful render for this component instance -
+      // i.e. this file just opened or was just restored on launch - uses
+      // the persisted position (initialScrollRef) instead of reading
+      // viewerEl fresh: it's a brand new element, so "fresh" is just 0,
+      // which would silently throw away whatever was saved from a
+      // previous app launch (see saveScrollPosition/scrollTop prop).
+      // Every render after that first one reads fresh - safe since
+      // nothing clears the old canvases out from under this (a previous
+      // version did, as part of a reload's cleanup, which collapsed
+      // .viewer's scrollHeight to 0 for however long the reload took and
+      // let the browser clamp scrollTop right then; it doesn't anymore,
+      // so whatever's here now is genuinely wherever the user currently
       // is, including anywhere they scrolled to *during* this reload).
-      const restoreTop = viewerEl.scrollTop
-      const restoreLeft = viewerEl.scrollLeft
+      let restoreTop, restoreLeft
+      if (!appliedInitialScrollRef.current) {
+        appliedInitialScrollRef.current = true
+        restoreTop = initialScrollRef.current.top
+        restoreLeft = initialScrollRef.current.left
+      } else {
+        restoreTop = viewerEl.scrollTop
+        restoreLeft = viewerEl.scrollLeft
+      }
       container.replaceChildren(...canvases)
       viewerEl.scrollTop = restoreTop
       viewerEl.scrollLeft = restoreLeft
@@ -1289,7 +1323,11 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
 
   return (
     <div className={'viewer' + (dimmed ? ' building' : '')}>
-      <div className="viewerScroll" ref={viewerRef}>
+      <div
+        className="viewerScroll"
+        ref={viewerRef}
+        onScroll={(e) => saveScrollPosition(path, e.currentTarget.scrollTop, e.currentTarget.scrollLeft)}
+      >
         {error ? (
           <pre className="buildError">{error}</pre>
         ) : (
@@ -1405,6 +1443,31 @@ function fileQuery(filePath) {
 
 function withFile(filePath, body) {
   return filePath ? { file: filePath, ...body } : body
+}
+
+// Persists a file's scroll position across app launches (ScorePanel/
+// PdfPanel's own onScroll handlers call this) - module-level, not a hook,
+// since there's nothing per-component about it: the debounce just needs
+// to be keyed per *file*, not per render. Debounced rather than posting
+// on every single scroll event, which can fire dozens of times a second
+// during a drag-scroll - /api/scroll's handler does a full
+// persistOpenFiles (a whole openfiles.json rewrite) per call, so without
+// this, scrolling would mean constant disk writes for no benefit (only
+// the *last* position before the user stops/moves on ever matters).
+const scrollSaveTimers = new Map()
+function saveScrollPosition(filePath, top, left) {
+  clearTimeout(scrollSaveTimers.get(filePath))
+  scrollSaveTimers.set(
+    filePath,
+    setTimeout(() => {
+      scrollSaveTimers.delete(filePath)
+      fetch('/api/scroll', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file: filePath, scrollTop: top, scrollLeft: left }),
+      }).catch(() => {})
+    }, 500),
+  )
 }
 
 // Whether page n (1-based) ends a "spread" in horizontal paging mode -
