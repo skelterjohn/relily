@@ -422,6 +422,23 @@
   line-height: 1.5;
 }
 
+.publishingModal {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+}
+
+/* Bigger than .tabSpinner's own 12px (the tab strip's build-status icon,
+   where it has to sit inline at text size) - this is the only thing in
+   a modal of its own, so it can afford to actually read as a spinner
+   rather than a speck. */
+.publishingSpinner {
+  width: 20px;
+  height: 20px;
+  border-width: 2.5px;
+}
+
 .modal input[type='text'],
 .dropdown input[type='text'] {
   background: #1e1e1e;

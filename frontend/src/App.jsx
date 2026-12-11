@@ -20,6 +20,14 @@ export default function App() {
   const [logPath, setLogPath] = useState(null) // path whose terminal-output modal is open, or null
   const [defaultsOpen, setDefaultsOpen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
+  // Mirrors the module-level publishingCount below (see its own comment)
+  // into React state, so a publish anywhere - this file, another tab,
+  // or "Publish all" - shows the one app-wide blocking modal.
+  const [publishing, setPublishing] = useState(false)
+  useEffect(() => {
+    publishingListeners.add(setPublishing)
+    return () => publishingListeners.delete(setPublishing)
+  }, [])
   // Which open file's document-settings dropdown (DocumentMenu) is open,
   // or null - lifted up here, same reasoning as activeMenu below, so it
   // can be kept mutually exclusive with defaultsOpen. Both render the
@@ -245,10 +253,15 @@ export default function App() {
   // action, so any failures just get one alert, same pattern as
   // pickFile's own multi-file-open error handling below.
   async function publishAllNow() {
-    const res = await fetch('/api/publish/all', { method: 'POST' })
-    const data = await res.json()
-    if (data.failures?.length) {
-      alert(data.failures.map((f) => `${f.file}: ${f.error}`).join('\n'))
+    beginPublishing()
+    try {
+      const res = await fetch('/api/publish/all', { method: 'POST' })
+      const data = await res.json()
+      if (data.failures?.length) {
+        alert(data.failures.map((f) => `${f.file}: ${f.error}`).join('\n'))
+      }
+    } finally {
+      endPublishing()
     }
   }
 
@@ -528,6 +541,7 @@ export default function App() {
         {logPath !== null && <LogModal path={logPath} onClose={() => setLogPath(null)} />}
         {defaultsOpen && <DefaultsModal onClose={() => setDefaultsOpen(false)} />}
         {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
+        {publishing && <PublishingModal />}
         {/* Shared across both menubar menus now (rather than one scrim per
             menu) since only one of them can ever be open at once - clicking
             anywhere outside either menu closes whichever is open. Position:
@@ -1491,6 +1505,32 @@ function saveScrollPosition(filePath, top, left) {
   )
 }
 
+// Tracks whether *any* publish (a per-document "Publish now" - see
+// PublishField - or the whole-app "Publish all" in App itself) is
+// currently in flight, so App can show one app-wide blocking modal for
+// either - "blocking" meaning exactly that: no close button, no
+// click-outside dismiss, since it's reporting progress on something
+// already running, not asking for input. A module-level counter (not a
+// single boolean) rather than threading a setter prop down through
+// ScorePanel/DocumentMenu/VersionMenu/SettingsFields to PublishField -
+// nothing else in that chain cares about this, so four components
+// passing it through untouched just to reach the one that uses it
+// seemed like worse plumbing than a tiny shared counter, in the same
+// spirit as scrollSaveTimers above. A counter instead of a boolean
+// specifically so two publishes overlapping (a per-document click
+// landing while "Publish all" is still running, say) don't have the
+// first one to finish hide the modal out from under the second.
+let publishingCount = 0
+const publishingListeners = new Set()
+function beginPublishing() {
+  publishingCount++
+  for (const fn of publishingListeners) fn(publishingCount > 0)
+}
+function endPublishing() {
+  publishingCount--
+  for (const fn of publishingListeners) fn(publishingCount > 0)
+}
+
 // Whether page n (1-based) ends a "spread" in horizontal paging mode -
 // where the extra gap goes, marking where you'd actually turn the page
 // (see ScorePanel/PdfPanel's paging/pageTurnAfter props,
@@ -1747,11 +1787,17 @@ function PublishField({ filePath }) {
   async function publishNow() {
     setError('')
     setJustPublished(false)
-    const res = await fetch('/api/publish/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file: filePath }),
-    })
+    beginPublishing()
+    let res
+    try {
+      res = await fetch('/api/publish/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file: filePath }),
+      })
+    } finally {
+      endPublishing()
+    }
     if (!res.ok) {
       setError(await res.text())
       return
@@ -2003,6 +2049,22 @@ function AboutModal({ onClose }) {
             Close
           </button>
         </div>
+      </div>
+    </div>
+  )
+}
+
+// The app-wide blocking modal for any publish in flight (see
+// beginPublishing/endPublishing and App's own publishing state) - no
+// onClick on the overlay, unlike every other modal here: there's
+// nothing to dismiss or cancel, it's reporting progress on work already
+// running, and it closes itself the instant that work finishes.
+function PublishingModal() {
+  return (
+    <div className="modalOverlay">
+      <div className="modal publishingModal">
+        <span className="tabSpinner publishingSpinner" />
+        <div className="modalTitle">Publishing…</div>
       </div>
     </div>
   )
