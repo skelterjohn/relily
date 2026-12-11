@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"log"
 	"os"
@@ -231,7 +232,8 @@ func (s *score) applySettings(ds docSettings) {
 // into its configured publishTo folder, creating it if it doesn't exist
 // yet. Deliberately doesn't rebuild first: it publishes whatever's
 // already on screen, so the usual watcher-triggered rebuild from saving
-// the source file is what keeps that current, not this.
+// the source file is what keeps that current, not this - except for PDF,
+// which does need its own dedicated rebuild; see publishPDF for why.
 func (s *score) publish() error {
 	s.mu.Lock()
 	dir := s.settings.PublishTo
@@ -239,6 +241,7 @@ func (s *score) publish() error {
 	lastErr := s.lastErr
 	pages := append([]string(nil), s.pages...)
 	pdfPath := s.pdfPath
+	lily := s.settings.Lily
 	s.mu.Unlock()
 
 	if dir == "" {
@@ -255,7 +258,7 @@ func (s *score) publish() error {
 		if pdfPath == "" {
 			return fmt.Errorf("nothing rendered yet")
 		}
-		return copyFile(pdfPath, filepath.Join(dir, s.base+".pdf"))
+		return s.publishPDF(lily, dir)
 	}
 	if len(pages) == 0 {
 		return fmt.Errorf("nothing rendered yet")
@@ -264,6 +267,35 @@ func (s *score) publish() error {
 		if err := copyFile(p, filepath.Join(dir, filepath.Base(p))); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// publishPDF builds a dedicated, clean copy straight into dir rather than
+// copying score.pdfPath (the in-app preview's own PDF, built with
+// -dpoint-and-click - see scoreSet.build): a published, shared copy
+// shouldn't carry a clickable link back to this absolute local .ly path,
+// but the preview build keeps that link on purpose (useful outside this
+// app, in a point-and-click-aware PDF viewer), so stripping it there
+// isn't an option. buildMu is the same lock scoreSet.build holds for the
+// *preview* build of this same score - serializing against that matters
+// here too, since both invoke lilypond against the same source/includes
+// at once otherwise; writing to dir (never s.dir, the preview build's
+// own output location) means the two still can't collide on output
+// files even without it, but the lock is cheap insurance regardless.
+func (s *score) publishPDF(lily, dir string) error {
+	s.buildMu.Lock()
+	defer s.buildMu.Unlock()
+
+	out := filepath.Join(dir, s.base)
+	cmd := exec.Command(lily, "-dno-point-and-click", "-o", out, s.path)
+	cmd.Dir = s.dir
+	hideWindow(cmd)
+	var log bytes.Buffer
+	cmd.Stdout = &log
+	cmd.Stderr = &log
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("building publish copy: %w\n%s", err, log.String())
 	}
 	return nil
 }
@@ -647,17 +679,18 @@ func (ss *scoreSet) build(path string) {
 		// multi-score file; LilyPond concatenates them into one PDF rather
 		// than numbering separate outputs the way it does for SVG pages.
 		//
-		// -dno-point-and-click: this is the one file this app's own PDF
-		// preview and "publish" both read (score.publish just copies it
-		// verbatim) - point-and-click's clickable source-position links
-		// are never used on the PDF side even in-app (PdfPanel rasterizes
-		// each page onto a <canvas> itself; see its own comment on why
-		// that drops the annotation layer entirely), so the only thing
-		// enabling it would do here is embed the local, absolute path to
-		// this .ly file into whatever gets published/shared - explicit
-		// rather than relying on whatever a given LilyPond version
-		// currently defaults to.
-		args = []string{"-dno-point-and-click", "-o", s.base, s.path}
+		// -dpoint-and-click: this *is* the in-app preview build (this is
+		// the one PDF PdfPanel reads), kept clickable-source-link-enabled
+		// on purpose - useful if that same file is later opened in a
+		// point-and-click-aware PDF viewer outside this app, even though
+		// relily's own preview doesn't use it itself (PdfPanel rasterizes
+		// each page onto a <canvas>, dropping the annotation layer
+		// entirely - see its own comment). Explicit rather than relying
+		// on whatever a given LilyPond version currently defaults to.
+		// Publishing is a *separate*, dedicated build without this flag
+		// (see score.publishPDF) - those clickable links point at this
+		// absolute local .ly path, not something to hand someone else.
+		args = []string{"-dpoint-and-click", "-o", s.base, s.path}
 	} else {
 		args = []string{"-dbackend=svg", "-dpoint-and-click", "-o", s.base, s.path}
 	}

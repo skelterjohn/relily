@@ -65,6 +65,7 @@ func (s *server) Mux() http.Handler {
 	mux.HandleFunc("/api/defaults/apply-all", s.handleDefaultsApplyAll)
 	mux.HandleFunc("/api/publish", s.handlePublishPath)
 	mux.HandleFunc("/api/publish/run", s.handlePublishRun)
+	mux.HandleFunc("/api/publish/all", s.handlePublishAll)
 	mux.HandleFunc("/api/zoom", s.handleZoom)
 	mux.HandleFunc("/api/paging", s.handlePaging)
 	mux.HandleFunc("/api/scroll", s.handleScroll)
@@ -614,6 +615,49 @@ func (s *server) handlePublishRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handlePublishAll is "Publish all" (the File menu, and
+// its native-macOS-menu equivalent - see app.go's Menu). Runs every open
+// file's publish() concurrently, same reasoning as
+// applyDefaultsToAll's rebuild loop: a PDF-format file's publish is now
+// its own dedicated lilypond invocation (score.publishPDF), so one at a
+// time would make this take as long as the slowest file times however
+// many are open. Unlike applyDefaultsToAll this is synchronous rather
+// than fire-and-forget - there's no ongoing "still publishing" status
+// field for the frontend to poll the way `building` covers a rebuild,
+// so whatever went wrong per file has to ride back on this response
+// instead for the caller to show.
+func (s *server) handlePublishAll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	type failure struct {
+		File  string `json:"file"`
+		Error string `json:"error"`
+	}
+	var mu sync.Mutex
+	var failures []failure
+	var wg sync.WaitGroup
+	for _, p := range s.scores.list() {
+		sc, ok := s.scores.get(p)
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		go func(p string, sc *score) {
+			defer wg.Done()
+			if err := sc.publish(); err != nil {
+				mu.Lock()
+				failures = append(failures, failure{File: p, Error: err.Error()})
+				mu.Unlock()
+			}
+		}(p, sc)
+	}
+	wg.Wait()
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"failures": failures})
 }
 
 type lilypondListResponse struct {

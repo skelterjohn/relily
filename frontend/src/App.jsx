@@ -238,6 +238,20 @@ export default function App() {
     setDocMenuOpenPath((p) => (p === path ? null : path))
   }
 
+  // "Publish all" (File menu, and its native-macOS-menu
+  // equivalent via menu:publishAll below). Synchronous, same as this
+  // button's own per-file "Publish now" (PublishField) - there's no
+  // per-document field to show an inline result in for a whole-menu
+  // action, so any failures just get one alert, same pattern as
+  // pickFile's own multi-file-open error handling below.
+  async function publishAllNow() {
+    const res = await fetch('/api/publish/all', { method: 'POST' })
+    const data = await res.json()
+    if (data.failures?.length) {
+      alert(data.failures.map((f) => `${f.file}: ${f.error}`).join('\n'))
+    }
+  }
+
   useEffect(() => {
     currentRef.current = current
   }, [current])
@@ -263,11 +277,13 @@ export default function App() {
     const offOpen = window.runtime?.EventsOn('menu:open', pickFile)
     const offClose = window.runtime?.EventsOn('menu:close', () => closePath(currentRef.current))
     const offDefaults = window.runtime?.EventsOn('menu:defaults', openDefaults)
+    const offPublishAll = window.runtime?.EventsOn('menu:publishAll', publishAllNow)
     const offAbout = window.runtime?.EventsOn('menu:about', () => setAboutOpen(true))
     return () => {
       offOpen?.()
       offClose?.()
       offDefaults?.()
+      offPublishAll?.()
       offAbout?.()
     }
   }, [])
@@ -435,6 +451,7 @@ export default function App() {
               onOpen={pickFile}
               onClose={() => closePath(current)}
               onDefaults={openDefaults}
+              onPublishAll={publishAllNow}
             />
             <HelpMenu
               activeMenu={activeMenu}
@@ -534,7 +551,7 @@ export default function App() {
 // activeMenu === 'file'. That sharing is also what makes the hover-switch
 // below possible: HelpMenu's button runs the exact same check against the
 // exact same state.
-function FileMenu({ activeMenu, setActiveMenu, onOpen, onClose, onDefaults }) {
+function FileMenu({ activeMenu, setActiveMenu, onOpen, onClose, onDefaults, onPublishAll }) {
   const open = activeMenu === 'file'
 
   function pick(fn) {
@@ -564,6 +581,10 @@ function FileMenu({ activeMenu, setActiveMenu, onOpen, onClose, onDefaults }) {
           </div>
           <div className="versionOption" onClick={() => pick(onClose)}>
             Close
+          </div>
+          <div className="fileMenuDivider" />
+          <div className="versionOption" onClick={() => pick(onPublishAll)}>
+            Publish all
           </div>
           <div className="fileMenuDivider" />
           <div className="versionOption" onClick={() => pick(onDefaults)}>

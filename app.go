@@ -93,6 +93,10 @@ func (a *App) Menu() *menu.Menu {
 		runtime.EventsEmit(a.ctx, "menu:close")
 	})
 	fileMenu.AddSeparator()
+	fileMenu.AddText("Publish all", nil, func(_ *menu.CallbackData) {
+		runtime.EventsEmit(a.ctx, "menu:publishAll")
+	})
+	fileMenu.AddSeparator()
 	fileMenu.AddText("Defaults...", nil, func(_ *menu.CallbackData) {
 		runtime.EventsEmit(a.ctx, "menu:defaults")
 	})
