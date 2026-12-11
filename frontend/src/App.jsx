@@ -778,8 +778,9 @@ function ScorePanel({
   // useEffect below and the matching PdfPanel comment on stretchToFitRef's
   // use. Null until the first measurement lands (nothing to apply yet).
   const [viewerSize, setViewerSize] = useState(null)
-  // Tracks .viewer's own scroll position continuously (via onScroll
-  // below), not just read once - see the matching scrollRef comment on
+  // Tracks .viewerScroll's own scroll position continuously (via
+  // onScroll below), not just read once - see the matching scrollRef
+  // comment on
   // PdfPanel for why continuous tracking matters, not just a one-off
   // read. Restored right after `pages` changes (a rebuild finishing):
   // each .page div keeps the same key/identity across a rebuild, but
@@ -822,10 +823,11 @@ function ScorePanel({
   // *one* dimension exactly fills the viewer and the other has room to
   // spare, not "fill the width and let height run off the bottom." That
   // needs an actual target box in pixels to scale each page's own
-  // (possibly different) aspect ratio against - .viewer's own clientWidth/
-  // clientHeight, which (thanks to flex:1 1 auto + min-height:0 + its own
-  // overflow:auto in App.css) reflects the space available from its flex
-  // parent regardless of how tall the stacked pages inside it are, not the
+  // (possibly different) aspect ratio against - .viewerScroll's own
+  // clientWidth/clientHeight, which (thanks to .viewer's flex:1 1 auto +
+  // min-height:0 one level up, and .viewerScroll's own overflow:auto -
+  // both in App.css) reflects the space available from the flex parent
+  // regardless of how tall the stacked pages inside it are, not the
   // content's own height - so there's no feedback loop from measuring it.
   // Applied as explicit pixel width/height on each .page div below, with
   // .page.stretchToFit svg (App.css) set to 100%/100% rather than
@@ -888,27 +890,29 @@ function ScorePanel({
     // you'd actually turn the page.
     const horizontal = paging === 'horizontal'
     content = (
-      <div
-        className={'viewer' + (building ? ' building' : '') + (horizontal ? ' horizontal' : '')}
-        ref={ref}
-        onScroll={(e) => {
-          scrollRef.current = { top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft }
-        }}
-      >
-        {(pages || []).map((p, i) => (
-          <div
-            className={'page' + (stretchToFit ? ' stretchToFit' : '')}
-            key={i}
-            style={{
-              '--zoom-factor': stretchToFit ? 1 : (zoom || 100) / 100,
-              ...(stretchToFit && viewerSize && { width: viewerSize.width, height: viewerSize.height }),
-              ...(horizontal && {
-                marginRight: isSpreadEnd(i + 1, pageTurnAfter) ? SPREAD_GAP : PAGE_GAP,
-              }),
-            }}
-            dangerouslySetInnerHTML={{ __html: p }}
-          />
-        ))}
+      <div className={'viewer' + (building ? ' building' : '')}>
+        <div
+          className={'viewerScroll' + (horizontal ? ' horizontal' : '')}
+          ref={ref}
+          onScroll={(e) => {
+            scrollRef.current = { top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft }
+          }}
+        >
+          {(pages || []).map((p, i) => (
+            <div
+              className={'page' + (stretchToFit ? ' stretchToFit' : '')}
+              key={i}
+              style={{
+                '--zoom-factor': stretchToFit ? 1 : (zoom || 100) / 100,
+                ...(stretchToFit && viewerSize && { width: viewerSize.width, height: viewerSize.height }),
+                ...(horizontal && {
+                  marginRight: isSpreadEnd(i + 1, pageTurnAfter) ? SPREAD_GAP : PAGE_GAP,
+                }),
+              }}
+              dangerouslySetInnerHTML={{ __html: p }}
+            />
+          ))}
+        </div>
       </div>
     )
   }
@@ -936,14 +940,18 @@ function ScorePanel({
 // for React to diff against on a re-render the way there is for the SVG
 // pages' HTML strings.
 function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAfter }) {
-  // containerRef is the canvases' plain wrapper div, one level inside the
-  // actual .viewer (viewerRef) - see the return JSX below. Its own size
+  // containerRef is the canvases' plain wrapper div, one level inside
+  // .viewerScroll (viewerRef) - see the return JSX below. Its own size
   // isn't reliable for *height* (block/flex default height is its
   // content's height, i.e. however tall the canvases themselves already
   // are - circular for sizing those same canvases), only width (which
-  // does inherit .viewer's content width via normal block/flex layout) -
-  // so stretch-to-fit's target box is measured from viewerRef instead,
-  // same reasoning as ScorePanel's viewerSize for SVG mode.
+  // does inherit .viewerScroll's content width via normal block/flex
+  // layout) - so stretch-to-fit's target box is measured from viewerRef
+  // instead, same reasoning as ScorePanel's viewerSize for SVG mode.
+  // viewerRef is .viewerScroll specifically, not the outer .viewer - see
+  // .viewer's own comment in App.css for why that split exists; this is
+  // the one that actually scrolls, so it's the one whose size/scroll
+  // position mean anything here.
   const containerRef = useRef(null)
   const viewerRef = useRef(null)
   const [error, setError] = useState('')
@@ -1280,24 +1288,14 @@ function PdfPanel({ path, rev, building, zoom, stretchToFit, paging, pageTurnAft
   }, [zoom, stretchToFit, paging, pageTurnAfter])
 
   return (
-    <div className="viewer" ref={viewerRef}>
-      {error ? (
-        <pre className="buildError">{error}</pre>
-      ) : (
-        <div ref={containerRef} className={paging === 'horizontal' ? 'horizontal' : undefined} />
-      )}
-      {/* A real element, not .viewer.building::after (SVG mode's own
-          dimming overlay, App.css) - canvases are plain DOM nodes pdf.js
-          paints into directly, imperatively swapped in via
-          replaceChildren rather than React-rendered, and (something
-          about that combination - not fully pinned down) was making the
-          pseudo-element version never actually paint visibly here, even
-          though its class was demonstrably being applied for the whole
-          multi-second reload. A sibling div rendered after containerRef
-          in source order needs no z-index to paint on top of it under
-          normal stacking - same outcome, no pseudo-element involved to
-          go missing. */}
-      {dimmed && <div className="pdfDimOverlay" />}
+    <div className={'viewer' + (dimmed ? ' building' : '')}>
+      <div className="viewerScroll" ref={viewerRef}>
+        {error ? (
+          <pre className="buildError">{error}</pre>
+        ) : (
+          <div ref={containerRef} className={paging === 'horizontal' ? 'horizontal' : undefined} />
+        )}
+      </div>
     </div>
   )
 }

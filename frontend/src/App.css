@@ -655,30 +655,38 @@
   word-break: break-all;
 }
 
+/* Deliberately NOT the scrolling element itself (see .viewerScroll
+   right below) - just a stable, non-scrolling anchor, the same role
+   .panelWrap plays one level up for DocumentMenu's hamburger ("so it
+   can sit fixed in the top-right corner, ignoring whatever the inner
+   viewer scrolls to" - see ScorePanel's own comment in App.jsx). The
+   building/reloading dim overlay below needs that same stability: a
+   position:absolute; inset:0 descendant is positioned relative to its
+   containing block's own *unscrolled* padding box, so anchoring it to
+   an element that itself scrolls pins it to wherever page 1 happened
+   to be in the document's own coordinate space, not wherever the
+   viewport currently is - invisible the moment you're scrolled
+   anywhere past the very top. (It only ever looked like it worked
+   before this split existed because of an unrelated bug that also
+   reset scroll to the top on every single rebuild - see the
+   scroll-preservation fix's own commit - so the overlay and the
+   viewport coincided purely by accident, every time.) */
 .viewer {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+.viewerScroll {
+  width: 100%;
+  height: 100%;
   padding: 16px;
   overflow: auto;
+  box-sizing: border-box;
 }
 
 .viewer.building::after {
   content: '';
-  position: absolute;
-  inset: 0;
-  background: rgba(128, 128, 128, 0.45);
-  pointer-events: none;
-}
-
-/* PdfPanel's own dimming overlay - a real element instead of
-   .viewer.building::after above (see its own comment in App.jsx for
-   why). position: absolute against .viewer (position: relative) same
-   as that pseudo-element would have been; inset: 0 relative to that -
-   not scoped to just the content, deliberately, since the whole
-   viewport is "don't trust this yet" while a reload is in flight, same
-   as the pseudo-element version intended. */
-.pdfDimOverlay {
   position: absolute;
   inset: 0;
   background: rgba(128, 128, 128, 0.45);
